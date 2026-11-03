@@ -371,6 +371,7 @@ impl State {
                 for bar in self.bars.values_mut() {
                     bar.reconfigure(&config.general);
                 }
+                self.tray_popup.reconfigure(&config.general);
                 self.runner.set_config(config.general.runner_config());
                 if let Some(handle) = self.notify.as_ref() {
                     handle.set_timeout(config.general.notification_timeout);

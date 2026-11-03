@@ -12,7 +12,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 /// 解码后的 RGBA 图标（未预乘）。
@@ -33,13 +33,15 @@ const CACHE_MAX: usize = 64;
 /// `(名字, 主题根, 目标边长)`。
 type CacheKey = (String, Option<PathBuf>, u32);
 
-static CACHE: OnceLock<Mutex<HashMap<CacheKey, Option<Icon>>>> = OnceLock::new();
+static CACHE: OnceLock<Mutex<HashMap<CacheKey, Option<Arc<Icon>>>>> = OnceLock::new();
 
 /// 按名字（或绝对路径 / `file://` URI）找图标并解码，结果带缓存。
 ///
+/// 返回 `Arc` 是为了让命中缓存时只拷指针；图标会被同一份 bar 视图、通知历史
+/// 多处引用，深拷贝整块 RGBA 很浪费。
 /// 失败也会被缓存：图标主题目录一般不会在运行时变化，这样可以避免每个通知都
 /// 把磁盘扫一遍。
-pub fn load_named(name: &str, theme_path: Option<&Path>, size: u32) -> Option<Icon> {
+pub fn load_named(name: &str, theme_path: Option<&Path>, size: u32) -> Option<Arc<Icon>> {
     if name.is_empty() {
         return None;
     }
@@ -51,7 +53,9 @@ pub fn load_named(name: &str, theme_path: Option<&Path>, size: u32) -> Option<Ic
         return hit.clone();
     }
 
-    let icon = find(name, theme_path).and_then(|path| load_path(&path, size));
+    let icon = find(name, theme_path)
+        .and_then(|path| load_path(&path, size))
+        .map(Arc::new);
     if let Ok(mut map) = cache.lock() {
         if map.len() >= CACHE_MAX {
             map.clear();

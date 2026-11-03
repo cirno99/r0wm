@@ -295,8 +295,8 @@ impl Service {
             .filter(|path| !path.is_empty());
         let icon = self
             .load_pixmap(busname, busobj)
-            .or_else(|| self.load_themed(busname, busobj))
-            .map(Arc::new);
+            .map(Arc::new)
+            .or_else(|| self.load_themed(busname, busobj));
         Item {
             busname: busname.to_owned(),
             busobj: busobj.to_owned(),
@@ -351,7 +351,7 @@ impl Service {
     }
 
     /// `IconThemePath` 先查，再按 `IconName` 去 hicolor 里找（基线顺序）。
-    fn load_themed(&self, busname: &str, busobj: &str) -> Option<Icon> {
+    fn load_themed(&self, busname: &str, busobj: &str) -> Option<Arc<Icon>> {
         let name = self
             .property(busname, busobj, "IconName")
             .and_then(|value| value_string(&value))?;
@@ -379,9 +379,10 @@ impl Service {
         );
         if let Some(icon) = self
             .load_pixmap(&busname, &busobj)
+            .map(Arc::new)
             .or_else(|| self.load_themed(&busname, &busobj))
         {
-            self.items[index].icon = Some(Arc::new(icon));
+            self.items[index].icon = Some(icon);
             self.publish();
         }
     }

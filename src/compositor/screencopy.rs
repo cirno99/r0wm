@@ -38,7 +38,7 @@ use smithay::{
     utils::{Buffer, IsAlive, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     wayland::{
         Dispatch2, GlobalDispatch2,
-        shm::{self, with_buffer_contents_mut},
+        shm::with_buffer_contents_mut,
     },
 };
 
@@ -268,6 +268,12 @@ impl Dispatch2<ZwlrScreencopyFrameV1, State> for FrameData {
     }
 }
 
+/// 写缓冲失败的原因：缓冲不合法，还是渲染出错。
+enum CopyFailure {
+    Invalid,
+    Render(anyhow::Error),
+}
+
 /// 校验缓冲、渲染一帧并写进 shm，最后按协议顺序发 `flags`/`damage`/`ready`。
 fn copy_frame(
     state: &mut State,
@@ -278,57 +284,41 @@ fn copy_frame(
     buffer: &WlBuffer,
     with_damage: bool,
 ) {
-    let valid = shm::with_buffer_contents(buffer, |_ptr, _len, data| {
-        data.format == wl_shm::Format::Xrgb8888
-            && data.width == region.size.w
-            && data.height == region.size.h
-            && data.stride == region.size.w * 4
-    })
-    .unwrap_or(false);
-
-    if !valid {
-        frame.post_error(
-            zwlr_screencopy_frame_v1::Error::InvalidBuffer,
-            "缓冲尺寸/格式与告知的参数不一致",
-        );
-        return;
-    }
-
-    let pixels = match capture_pixels(state, output, region, overlay_cursor) {
-        Ok(pixels) => pixels,
-        Err(err) => {
-            tracing::warn!("截图渲染失败：{err:#}");
-            frame.failed();
-            return;
-        }
-    };
-
-    let wrote = with_buffer_contents_mut(buffer, |ptr, len, data| {
+    // 只映射一次：校验与渲染都在同一个映射里完成，渲染结果直接写进客户端
+    // 缓冲，不再经过一整帧的中转 `Vec`。
+    let outcome = with_buffer_contents_mut(buffer, |ptr, len, data| {
         let offset = data.offset as usize;
         let stride = data.stride as usize;
-        let row = region.size.w as usize * 4;
         let needed = offset + stride * region.size.h as usize;
-        if len < needed || data.format != wl_shm::Format::Xrgb8888 {
-            return false;
+        if data.format != wl_shm::Format::Xrgb8888
+            || data.width != region.size.w
+            || data.height != region.size.h
+            || data.stride != region.size.w * 4
+            || len < needed
+        {
+            return Err(CopyFailure::Invalid);
         }
         // 安全：`ptr`/`len` 是池的有效映射，`offset` 与 `needed` 已校验在范围内；
         // 写入发生在客户端请求 copy 期间，池由合成器独占访问。
         let dst = unsafe { std::slice::from_raw_parts_mut(ptr.add(offset), len - offset) };
-        for y in 0..region.size.h as usize {
-            let src = y * row;
-            let dst_off = y * stride;
-            dst[dst_off..dst_off + row].copy_from_slice(&pixels[src..src + row]);
-        }
-        true
-    })
-    .unwrap_or(false);
+        capture_pixels(state, output, region, overlay_cursor, dst, stride)
+            .map_err(CopyFailure::Render)
+    });
 
-    if !wrote {
-        frame.post_error(
-            zwlr_screencopy_frame_v1::Error::InvalidBuffer,
-            "写入截图缓冲失败",
-        );
-        return;
+    match outcome {
+        Ok(Ok(())) => {}
+        Ok(Err(CopyFailure::Render(err))) => {
+            tracing::warn!("截图渲染失败：{err:#}");
+            frame.failed();
+            return;
+        }
+        Ok(Err(CopyFailure::Invalid)) | Err(_) => {
+            frame.post_error(
+                zwlr_screencopy_frame_v1::Error::InvalidBuffer,
+                "缓冲尺寸/格式与告知的参数不一致",
+            );
+            return;
+        }
     }
 
     // 读回的像素本来就是自上而下，客户端不需要再翻。
@@ -345,18 +335,27 @@ fn copy_frame(
     );
 }
 
-/// 用当前后端的渲染器截一块输出区域，返回自上而下的 ARGB/XRGB 像素。
+/// 用当前后端的渲染器截一块输出区域，直接写进 `dst`（行跨距 `stride`）。
 fn capture_pixels(
     state: &mut State,
     output: &Output,
     region: Rectangle<i32, Physical>,
     overlay_cursor: bool,
-) -> Result<Vec<u8>> {
+    dst: &mut [u8],
+    stride: usize,
+) -> Result<()> {
     // 设备/后端数据临时从 `State` 里摘出来，避免渲染时同时借用 `state` 的其它字段。
     #[cfg(feature = "udev")]
     if let Some(mut device) = state.udev_data.as_mut().and_then(|data| data.device.take()) {
-        let result =
-            render_with_renderer(state, &mut device.renderer, output, region, overlay_cursor);
+        let result = render_with_renderer(
+            state,
+            &mut device.renderer,
+            output,
+            region,
+            overlay_cursor,
+            dst,
+            stride,
+        );
         if let Some(data) = state.udev_data.as_mut() {
             data.device = Some(device);
         }
@@ -367,7 +366,7 @@ fn capture_pixels(
     if let Some(mut data) = state.winit_data.take() {
         let result = match data.backend.bind() {
             Ok((renderer, _target)) => {
-                render_with_renderer(state, renderer, output, region, overlay_cursor)
+                render_with_renderer(state, renderer, output, region, overlay_cursor, dst, stride)
             }
             Err(err) => Err(anyhow!("winit 后端绑定渲染目标失败：{err}")),
         };
@@ -385,7 +384,9 @@ fn render_with_renderer(
     output: &Output,
     region: Rectangle<i32, Physical>,
     overlay_cursor: bool,
-) -> Result<Vec<u8>> {
+    dst: &mut [u8],
+    stride: usize,
+) -> Result<()> {
     let mode = output.current_mode().context("输出没有当前模式")?;
     // 离屏目标保持输出的原始缓冲方向：变换由 tracker 施加，客户端再按
     // `wl_output.transform` 摆正，和 wlroots 的 screencopy 行为一致。
@@ -489,11 +490,17 @@ fn render_with_renderer(
         .context("读取截图像素失败")?;
     let raw = renderer.map_texture(&mapping).context("映射截图像素失败")?;
 
-    let len = region.size.w as usize * region.size.h as usize * 4;
-    if raw.len() < len {
-        bail!("截图像素长度不足：{} < {len}", raw.len());
+    let row = region.size.w as usize * 4;
+    let rows = region.size.h as usize;
+    if raw.len() < row * rows || dst.len() < stride * rows {
+        bail!("截图像素长度不足：{} < {}", raw.len(), row * rows);
     }
-    Ok(raw[..len].to_vec())
+    for y in 0..rows {
+        let src = y * row;
+        let dst_off = y * stride;
+        dst[dst_off..dst_off + row].copy_from_slice(&raw[src..src + row]);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

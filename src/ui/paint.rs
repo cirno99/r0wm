@@ -4,31 +4,113 @@
 //! 当纹理导入」这一条路。字体、行高、缩放的处理集中在这里，bar 与标题条
 //! 只负责排版与配色，避免两份字体栈各自漂移。
 
+use std::sync::{Arc, Mutex};
+
 use cosmic_text::{
     Attrs, Buffer, Color as TextColor, Family, FontSystem, Metrics, Shaping, SwashCache, Wrap,
+    fontdb,
 };
 
 use super::status::Color;
 
-/// 一套字体设置 + 光栅化缓存。
+/// 字形位图缓存条目上限；超出即清空重建。
+const GLYPH_CACHE_MAX: usize = 4096;
+
+/// 整个合成器共享的字体栈。
+///
+/// 每套 `FontSystem` 都会把自己用到的字体整份映射进内存，多个 `Painter` 各建
+/// 一套就会成倍放大字体占用；字形缓存（`SwashCache`）同理。这里只保留一份，
+/// 由所有 `Painter` 通过 `Arc` 共享。只在主线程使用，用 `Mutex` 只是为了
+/// 让 `State` 保持 `Send`，锁竞争可以忽略。
+pub struct Fonts {
+    font_system: FontSystem,
+    cache: SwashCache,
+    /// fontconfig 的 monospace 别名解析到的具体族名。
+    monospace: Option<String>,
+}
+
+impl Fonts {
+    fn new() -> Self {
+        let font_system = FontSystem::new();
+        let monospace = resolve_monospace(font_system.db());
+        Self {
+            font_system,
+            cache: SwashCache::new(),
+            monospace,
+        }
+    }
+
+    /// 建一份共享字体栈；合成器全局只该调一次。
+    pub fn shared() -> Arc<Mutex<Self>> {
+        Arc::new(Mutex::new(Self::new()))
+    }
+}
+
+/// 把 fontconfig 的 monospace 别名解析成具体族名。
+///
+/// 直接用 `Family::Monospace` 时，cosmic-text 为了给每个词打分配对**所有**
+/// 等宽字体，把每个字体文件都整份 `mmap` 进来（本机 16 个 Maple face 全中招）。
+/// 换成解析后的具体族名，只有真的缺字时才按需回退。
+fn resolve_monospace(db: &fontdb::Database) -> Option<String> {
+    if let Some(name) = query_monospace(db) {
+        return Some(name);
+    }
+    // fontdb 从 fontconfig 读到的偏好族可能没装（本机是 Noto Sans Mono）。
+    // 这时退回复刻 cosmic-text 自己的挑法：等宽 + 字重最接近 400 + 最小 id，
+    // 对纯拉丁文本选出来的就是同一个 face，但不必把所有等宽字体都加载一遍。
+    let id = db
+        .faces()
+        .filter(|face| face.monospaced)
+        .min_by_key(|face| {
+            let diff = face.weight.0.abs_diff(fontdb::Weight::NORMAL.0);
+            (diff, face.id)
+        })?
+        .id;
+    db.face(id)?.families.first().map(|(name, _)| name.clone())
+}
+
+/// fontconfig 的 monospace 偏好族，若已安装则返回其具体族名。
+fn query_monospace(db: &fontdb::Database) -> Option<String> {
+    let id = db.query(&fontdb::Query {
+        families: &[fontdb::Family::Monospace],
+        weight: fontdb::Weight::NORMAL,
+        stretch: fontdb::Stretch::Normal,
+        style: fontdb::Style::Normal,
+    })?;
+    db.face(id)?.families.first().map(|(name, _)| name.clone())
+}
+
+/// 一套字体设置 + 共享字体栈句柄。
 pub struct Painter {
     font_size: f32,
     line_height: f32,
+    /// 具体字体族名；只有连 monospace 都解析不到时才为 `None`。
     family: Option<String>,
     scale: f64,
-    font_system: FontSystem,
-    cache: SwashCache,
+    fonts: Arc<Mutex<Fonts>>,
+    /// 上一次量过的文本与宽度：bar 的排版普遍是「先量宽、紧接着画」，
+    /// 留着这一条就能省掉重复的 shaping。缩放变了就作废。
+    measured: Option<(String, i32)>,
 }
 
 impl Painter {
-    pub fn new(font_size: f32, line_height: f32, family: Option<String>) -> Self {
+    pub fn new(
+        font_size: f32,
+        line_height: f32,
+        family: Option<String>,
+        fonts: Arc<Mutex<Fonts>>,
+    ) -> Self {
+        let family = match family {
+            Some(name) => Some(name),
+            None => fonts.lock().unwrap().monospace.clone(),
+        };
         Self {
             font_size,
             line_height,
             family,
             scale: 1.0,
-            font_system: FontSystem::new(),
-            cache: SwashCache::new(),
+            fonts,
+            measured: None,
         }
     }
 
@@ -43,23 +125,34 @@ impl Painter {
 
     /// 当前输出缩放；文字按物理像素光栅化，位图坐标也是物理像素。
     pub fn set_scale(&mut self, scale: f64) {
+        if self.scale != scale {
+            self.measured = None;
+        }
         self.scale = scale;
     }
 
     /// 一排文字的物理像素宽度。
     pub fn text_width(&mut self, text: &str) -> i32 {
+        if let Some((cached, width)) = &self.measured
+            && cached == text
+        {
+            return *width;
+        }
         let buffer = self.text_buffer(text);
         let width = buffer
             .layout_runs()
             .map(|run| run.line_w)
             .fold(0.0f32, f32::max);
-        width.ceil() as i32
+        let width = width.ceil() as i32;
+        self.measured = Some((text.to_owned(), width));
+        width
     }
 
     fn text_buffer(&mut self, text: &str) -> Buffer {
+        let mut fonts = self.fonts.lock().unwrap();
         let px = self.font_size * self.scale as f32;
         let mut buffer = Buffer::new(
-            &mut self.font_system,
+            &mut fonts.font_system,
             Metrics::new(px, self.line_height * self.scale as f32),
         );
         buffer.set_wrap(Wrap::None);
@@ -68,7 +161,7 @@ impl Painter {
             None => Attrs::new().family(Family::Monospace),
         };
         buffer.set_text(text, &attrs, Shaping::Advanced, None);
-        buffer.shape_until_scroll(&mut self.font_system, false);
+        buffer.shape_until_scroll(&mut fonts.font_system, false);
         buffer
     }
 
@@ -84,14 +177,18 @@ impl Painter {
     ) {
         let mut buffer = self.text_buffer(text);
         let color = TextColor::rgba(color[0], color[1], color[2], color[3]);
-        buffer.draw(
-            &mut self.font_system,
-            &mut self.cache,
-            color,
-            |gx, gy, w, h, pixel| {
-                pixmap.blend(gx + x, gy + y, w, h, pixel, clip);
-            },
-        );
+        let mut fonts = self.fonts.lock().unwrap();
+        let Fonts {
+            font_system, cache, ..
+        } = &mut *fonts;
+        // cosmic-text 的字形位图缓存没有逐项淘汰，长会话里状态文本/标题一直在变，
+        // 这里给个上限，超了就整体清空（重建一次比一直涨好）。
+        if cache.image_cache.len() >= GLYPH_CACHE_MAX {
+            cache.image_cache.clear();
+        }
+        buffer.draw(font_system, cache, color, |gx, gy, w, h, pixel| {
+            pixmap.blend(gx + x, gy + y, w, h, pixel, clip);
+        });
     }
 }
 

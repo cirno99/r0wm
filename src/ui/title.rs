@@ -22,10 +22,12 @@ use smithay::{
 };
 
 use super::{
-    paint::{Painter, Pixmap},
+    paint::{Fonts, Painter, Pixmap},
     status::Color,
 };
 use crate::{config::General, shell::WindowId};
+
+use std::sync::{Arc, Mutex};
 
 const BG: [u8; 3] = [0x1c, 0x1c, 0x22];
 /// 选中 tab / 焦点窗口的底色。
@@ -85,6 +87,8 @@ struct TitleBuffer {
 /// 所有窗口的标题条；字体与配色集中在这里。
 pub struct Titles {
     painter: Painter,
+    /// 与其它自绘界面共享的字体栈。
+    fonts: Arc<Mutex<Fonts>>,
     enabled: bool,
     /// 逻辑高度（禁用时 [`Titles::height`] 仍返回 0）。
     height: i32,
@@ -99,7 +103,7 @@ pub struct Titles {
 }
 
 impl Titles {
-    pub fn new(general: &General) -> Self {
+    pub fn new(general: &General, fonts: Arc<Mutex<Fonts>>) -> Self {
         let font_size = general.font_size.max(6.0);
         let line_height = font_size * 1.25;
         let padding = general.title_padding.max(0);
@@ -111,7 +115,13 @@ impl Titles {
             .unwrap_or(DEFAULT_CLOSE_COLOR);
 
         Self {
-            painter: Painter::new(font_size, line_height, general.font_family.clone()),
+            painter: Painter::new(
+                font_size,
+                line_height,
+                general.font_family.clone(),
+                fonts.clone(),
+            ),
+            fonts,
             enabled: general.titlebar,
             height,
             padding,
@@ -126,7 +136,7 @@ impl Titles {
 
     /// 配置变了就重建字体与配色；下一次重排会重新填标题。
     pub fn reconfigure(&mut self, general: &General) {
-        *self = Self::new(general);
+        *self = Self::new(general, self.fonts.clone());
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -386,7 +396,7 @@ mod tests {
     }
 
     fn titles() -> Titles {
-        Titles::new(&general())
+        Titles::new(&general(), Fonts::shared())
     }
 
     #[test]

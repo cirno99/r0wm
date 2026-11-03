@@ -22,12 +22,12 @@ use smithay::{
 };
 
 use super::icon::Icon;
-use super::paint::{Painter, Pixmap};
+use super::paint::{Fonts, Painter, Pixmap};
 use super::status::{Color, Status};
 use crate::config::{BarPosition, General, RunnerIcons};
 use crate::notify::Urgency;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const BG: [u8; 3] = [0x1c, 0x1c, 0x22];
 const FG: [u8; 3] = [0xcc, 0xcc, 0xd2];
@@ -175,6 +175,8 @@ pub struct Bar {
     height: i32,
 
     painter: Painter,
+    /// 与其它自绘界面共享的字体栈。
+    fonts: Arc<Mutex<Fonts>>,
 
     view: Option<BarView>,
     /// 最近一次光栅化时解析出的状态行（点击命令从这里取）。
@@ -220,22 +222,20 @@ pub struct Bar {
 type Hits = Vec<(Rectangle<i32, Logical>, BarHit)>;
 
 impl Bar {
-    pub fn new(general: &General) -> Self {
-        let font_size = general.font_size.max(6.0);
-        let line_height = font_size * 1.25;
-        // 基线 `barheight` 是字体行高的倍数，0 表示自动。
-        let multiplier = if general.bar_height > 0.0 {
-            general.bar_height
-        } else {
-            1.1
-        };
-        let height = (line_height * multiplier).round().max(font_size + 6.0) as i32;
+    pub fn new(general: &General, fonts: Arc<Mutex<Fonts>>) -> Self {
+        let (font_size, line_height, height) = Self::metrics(general);
 
         Self {
             enabled: general.bar_enabled,
             at_top: general.bar_position == BarPosition::Top,
             height: if general.bar_enabled { height } else { 0 },
-            painter: Painter::new(font_size, line_height, general.font_family.clone()),
+            painter: Painter::new(
+                font_size,
+                line_height,
+                general.font_family.clone(),
+                fonts.clone(),
+            ),
+            fonts,
             view: None,
             status: Status::default(),
             status_ranges: Vec::new(),
@@ -260,8 +260,32 @@ impl Bar {
         }
     }
 
-    /// 热重载后更新通知相关设置；强制下一帧重建位图。
+    /// 由字体设置推出 (字体大小, 行高, bar 逻辑高度)。
+    fn metrics(general: &General) -> (f32, f32, i32) {
+        let font_size = general.font_size.max(6.0);
+        let line_height = font_size * 1.25;
+        // 基线 `barheight` 是字体行高的倍数，0 表示自动。
+        let multiplier = if general.bar_height > 0.0 {
+            general.bar_height
+        } else {
+            1.1
+        };
+        let height = (line_height * multiplier).round().max(font_size + 6.0) as i32;
+        (font_size, line_height, height)
+    }
+
+    /// 热重载后更新设置；字体 / 高度变化会重建 painter 与位图。
     pub fn reconfigure(&mut self, general: &General) {
+        let (font_size, line_height, height) = Self::metrics(general);
+        self.enabled = general.bar_enabled;
+        self.at_top = general.bar_position == BarPosition::Top;
+        self.height = if general.bar_enabled { height } else { 0 };
+        self.painter = Painter::new(
+            font_size,
+            line_height,
+            general.font_family.clone(),
+            self.fonts.clone(),
+        );
         self.notify_line_width = general.notification_line_width as i32;
         self.notify_line_radius = general.notification_line_radius as i32;
         self.notify_action_sign = general.notification_action_sign.clone();
@@ -1210,7 +1234,7 @@ mod tests {
     }
 
     fn bar() -> Bar {
-        let mut bar = Bar::new(&General::default());
+        let mut bar = Bar::new(&General::default(), Fonts::shared());
         assert!(bar.height() > 0, "默认配置下 bar 应当启用");
         assert!(bar.update(view(800)), "首次刷新必须重建位图");
         bar
@@ -1294,7 +1318,7 @@ mod tests {
             runner_pill_height: 20,
             ..General::default()
         };
-        let mut bar = Bar::new(&general);
+        let mut bar = Bar::new(&general, Fonts::shared());
         let mut view = view(800);
         view.runner = Some(RunnerView {
             text: "fi".into(),

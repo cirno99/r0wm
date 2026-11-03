@@ -3,7 +3,13 @@
 //! 结构与 Smithay 的 `smallvil` 示例同构，但窗口不直接进 `Space` 了事：
 //! `Shell` 记层/tag/焦点，`Space` 只负责坐标、层叠与命中测试。
 
-use std::{collections::HashMap, ffi::OsString, path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    collections::HashMap,
+    ffi::OsString,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 
 use smithay::{
     desktop::{PopupManager, Space, Window},
@@ -63,6 +69,7 @@ use crate::ui::{
     bar::{Bar, BarHit, BarView, NotifyView, RunnerCandidate, RunnerView, SystrayItem},
     cursor::PointerElement,
     icon::Icon,
+    paint::Fonts,
     title::{TitleHit, TitlePlacement, TitleView, Titles},
     tray::TrayPopup,
 };
@@ -92,6 +99,8 @@ pub struct State {
     pub config: Config,
     pub config_path: PathBuf,
     pub binds: Binds,
+    /// 自绘界面（bar / 标题条 / 托盘菜单）共享的字体栈。
+    pub fonts: Arc<Mutex<Fonts>>,
 
     /// 控制套接字；启动失败时为 `None`，合成器照常工作（ADR 0007）。
     pub ipc: Option<IpcServer>,
@@ -350,7 +359,9 @@ impl State {
         {
             tracing::warn!("托盘事件源注册失败：{err}");
         }
-        let tray_popup = TrayPopup::new(&config.general);
+        // 字体栈只建这一次；多套 FontSystem 会把字体文件反复映射进内存。
+        let fonts = Fonts::shared();
+        let tray_popup = TrayPopup::new(&config.general, fonts.clone());
 
         if let Some(command) = config.general.status_command.as_deref() {
             super::init_status_command(event_loop, command);
@@ -364,6 +375,7 @@ impl State {
             config,
             config_path,
             binds,
+            fonts,
             ipc,
             space: Space::default(),
             shell,
@@ -498,10 +510,14 @@ impl State {
         self.space.map_output(&output, position);
         self.outputs.push(output.clone());
         self.shell.add_output(&name);
-        self.bars
-            .insert(name.clone(), Bar::new(&self.config.general));
-        self.title_bars
-            .insert(name.clone(), Titles::new(&self.config.general));
+        self.bars.insert(
+            name.clone(),
+            Bar::new(&self.config.general, self.fonts.clone()),
+        );
+        self.title_bars.insert(
+            name.clone(),
+            Titles::new(&self.config.general, self.fonts.clone()),
+        );
         if self.output.is_none() {
             self.output = Some(output);
         }
@@ -796,6 +812,10 @@ impl State {
             return;
         };
         let name = output.name();
+        // 副屏 / 全屏时不画 bar：不必排版，也不必留位图。
+        if !self.bar_visible(&name) {
+            return;
+        }
         let scale = output.current_scale().fractional_scale();
         let logical = geo.size;
         let visible = self.shell.visible_tags(&name);
@@ -1240,8 +1260,7 @@ impl State {
         if let Some(icon) = self.runner_icon_cache.get(name) {
             return icon.clone();
         }
-        let icon =
-            crate::ui::icon::load_named(name, None, crate::notify::ICON_SIZE as u32).map(Arc::new);
+        let icon = crate::ui::icon::load_named(name, None, crate::notify::ICON_SIZE as u32);
         self.runner_icon_cache.insert(name.to_owned(), icon.clone());
         icon
     }

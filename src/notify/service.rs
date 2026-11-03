@@ -495,7 +495,7 @@ fn scale_icon(data: &[u8], width: i32, height: i32, rowstride: usize, alpha: boo
 /// 文件 / `file://` URI / 图标名 → 位图。主题查找与缓存都在
 /// [`ui::icon`](crate::ui::icon) 里，这里只负责换成通知用的共享指针。
 fn icon_named(name: &str) -> Option<Arc<Icon>> {
-    crate::ui::icon::load_named(name, None, ICON_SIZE as u32).map(Arc::new)
+    crate::ui::icon::load_named(name, None, ICON_SIZE as u32)
 }
 #[cfg(test)]
 mod tests {

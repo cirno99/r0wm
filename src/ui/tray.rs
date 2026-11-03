@@ -18,8 +18,10 @@ use smithay::{
     utils::{Logical, Physical, Point, Rectangle, Size, Transform},
 };
 
-use super::paint::{Painter, Pixmap};
+use super::paint::{Fonts, Painter, Pixmap};
 use crate::config::General;
+
+use std::sync::{Arc, Mutex};
 
 const BG: [u8; 3] = [0x1c, 0x1c, 0x22];
 const FG: [u8; 3] = [0xcc, 0xcc, 0xd2];
@@ -31,6 +33,8 @@ const PAD: i32 = 8;
 /// 弹出菜单的状态与位图。
 pub struct TrayPopup {
     painter: Painter,
+    /// 与其它自绘界面共享的字体栈。
+    fonts: Arc<Mutex<Fonts>>,
     labels: Vec<String>,
     /// 当前悬停的行；`None` 表示没有。
     sel: Option<usize>,
@@ -47,11 +51,17 @@ pub struct TrayPopup {
 }
 
 impl TrayPopup {
-    pub fn new(general: &General) -> Self {
+    pub fn new(general: &General, fonts: Arc<Mutex<Fonts>>) -> Self {
         let font_size = general.font_size.max(6.0);
         let line_height = font_size * 1.25;
         Self {
-            painter: Painter::new(font_size, line_height, general.font_family.clone()),
+            painter: Painter::new(
+                font_size,
+                line_height,
+                general.font_family.clone(),
+                fonts.clone(),
+            ),
+            fonts,
             labels: Vec::new(),
             sel: None,
             rect: Rectangle::default(),
@@ -61,6 +71,19 @@ impl TrayPopup {
             buffer: None,
             buffer_size: (0, 0),
         }
+    }
+
+    /// 热重载后重建字体；下次 `show` 会重新排版。
+    pub fn reconfigure(&mut self, general: &General) {
+        let font_size = general.font_size.max(6.0);
+        self.painter = Painter::new(
+            font_size,
+            font_size * 1.25,
+            general.font_family.clone(),
+            self.fonts.clone(),
+        );
+        self.buffer = None;
+        self.buffer_size = (0, 0);
     }
 
     /// 菜单是否正在显示。
@@ -269,7 +292,7 @@ mod tests {
     use crate::config::General;
 
     fn popup() -> TrayPopup {
-        TrayPopup::new(&General::default())
+        TrayPopup::new(&General::default(), Fonts::shared())
     }
 
     fn output() -> Rectangle<i32, Logical> {
