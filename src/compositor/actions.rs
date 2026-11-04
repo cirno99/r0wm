@@ -45,6 +45,8 @@ impl State {
             Action::NotifyActions => self.notify_actions(),
             Action::RunnerToggle => self.runner_toggle(),
             Action::Reload => self.reload_config(),
+            Action::PowerOffMonitors => self.set_monitors_active(false),
+            Action::PowerOnMonitors => self.set_monitors_active(true),
             Action::View(mask) => {
                 let output = self.focused_output_name();
                 self.shell.set_visible_tags(&output, mask);
@@ -83,6 +85,26 @@ impl State {
             Action::TabPrev => self.cycle_tab(-1),
             Action::FocusOutput => self.focus_next_output(),
             Action::MoveOutput => self.move_window_to_next_output(),
+        }
+    }
+
+    /// 开/关显示器。关闭时 udev 后端让 DRM 表面进入 DPMS off，
+    /// 输入层会在下一次按键/指针活动时自动重新点亮（与 niri 一致）。
+    pub fn set_monitors_active(&mut self, active: bool) {
+        if self.monitors_active == active {
+            return;
+        }
+        self.monitors_active = active;
+        tracing::info!(active, "切换显示器电源");
+
+        #[cfg(feature = "udev")]
+        if let Some(data) = self.udev_data.as_mut() {
+            data.set_monitors_active(active);
+        }
+
+        // 点亮后必须重新出帧；关闭期间不排任何渲染，省掉无意义的提交。
+        if active {
+            self.request_redraw();
         }
     }
 

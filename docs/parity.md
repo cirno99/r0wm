@@ -26,7 +26,7 @@
 | 17 | 触摸板手势（三指切 tag） | `src/input.c` | 未开始 | 真机 |
 | 18 | 放大镜（含捏合缩放） | `src/magnifier.c` | 未开始 | 真机 |
 | 19 | 会话锁 | `src/lock.c` | 未开始 | 真机 |
-| 20 | 输出管理：gamma / VRR / 电源 | `src/monitor.c` | 未开始 | 真机 |
+| 20 | 输出管理：gamma / VRR / 电源 | `src/monitor.c` | 部分 | 真机 |
 | 21 | 自启动命令 | `src/g0wm.c` | 完成 | 嵌套冒烟 |
 | 22 | 输入抑制（inhibit 快捷键）与打字时隐藏光标 | `src/input.c` | 未开始 | 真机 |
 | 23 | 光标（XCursor 主题 / 客户端自绘） | `src/input.c`（wlroots 光标） | 完成 | 单测 + 嵌套冒烟 |

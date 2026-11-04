@@ -104,6 +104,8 @@ binds {
     Mod+Q { close-window; }
     Mod+Shift+Q { quit; }
     Mod+Shift+E { reload-config; }
+    // 关闭显示器（DPMS）；任意按键/指针活动自动点亮。
+    Mod+Shift+P { power-off-monitors; }
 
     Mod+H { focus-column-left; }
     Mod+L { focus-column-right; }

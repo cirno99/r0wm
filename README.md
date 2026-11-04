@@ -190,13 +190,14 @@ r0wm 会打印自己创建的 `WAYLAND_DISPLAY`，并把子进程连到它上面
 （平铺窗口保持原布局：bsp 改分割比例，scroll 改列宽）、
 scroll 布局下把多个窗口放进同一列：`super+shift+h` / `super+shift+l` 把焦点窗口
 并入左/右相邻列，`super+shift+c` 再把 tab 拆成新列；`super+shift+t`
-显示/隐藏窗口标题条、`super+shift+e` 重载配置、`super+shift+q` 退出；通知用
+显示/隐藏窗口标题条、`super+shift+e` 重载配置、`super+shift+p` 关闭显示器（DPMS off，任意按键或
+指针活动自动点亮）、`super+shift+q` 退出；通知用
 `super+n` 翻正文、`super+shift+n` 打开（触发 `default` 动作）、`super+ctrl+n` /
 `super+alt+n` 在历史里前后走、`super+ctrl+shift+n` 全部关掉、`super+a` 展开动作选择器。
 配置里写了 `binds` 就完全替换默认表；`tab_next`/`tab_prev`、`transfer_to`、
 `toggle_tag`、`view_prev`、`shift_view`、`focus_output`、`move_output`、`toggle_sticky`、
 `toggle_titlebar`、`close`（别名 `kill`，请求关闭焦点窗口）、`notify_open`、
-`notify_dismiss` 等动作可在配置里自行绑定。
+`notify_dismiss`、`power_off_monitors` / `power_on_monitors` 等动作可在配置里自行绑定。
 
 窗口标题条：无修饰左键点关闭按钮（悬停时出现在右端）关窗口，点标题其余位置拖动
 窗口；tab 组里每个 tab 各占一条，点一下就切过去；标题上滚轮按最近使用顺序切焦点。

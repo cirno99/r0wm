@@ -137,6 +137,29 @@ impl UdevData {
     pub fn renderer_mut(&mut self) -> Option<&mut GlesRenderer> {
         self.device.as_mut().map(|device| &mut device.renderer)
     }
+
+    /// 关闭显示器时把所有 DRM 表面清空，让 CRTC 进入 DPMS off。
+    ///
+    /// 与 niri 一样，点亮时不做任何提交：下一次 `render_frame` + `queue_frame`
+    /// 会自动把 CRTC 重新激活，避免某些显示器因“关→立刻开”又自己亮回来。
+    pub fn set_monitors_active(&mut self, active: bool) {
+        if active {
+            return;
+        }
+        let Some(device) = self.device.as_mut() else {
+            return;
+        };
+        for (crtc, surface) in &mut device.surfaces {
+            if let Err(err) = surface
+                .drm_output
+                .with_compositor(|compositor| compositor.clear())
+            {
+                tracing::warn!(?crtc, "关闭输出失败：{err}");
+            }
+            // clear() 已经把排队中的帧丢掉了，别让调度器继续等 vblank。
+            surface.frame_pending = false;
+        }
+    }
 }
 
 pub fn run(options: Options) -> Result<()> {
@@ -391,7 +414,6 @@ fn resume_session(state: &mut State) {
     let Some(data) = state.udev_data.as_mut() else {
         return;
     };
-    let handle = data.handle.clone();
     let Some(device) = data.device.as_mut() else {
         return;
     };
@@ -399,9 +421,9 @@ fn resume_session(state: &mut State) {
         tracing::warn!("会话恢复时激活 DRM 设备失败：{err}");
         return;
     }
-    for crtc in device.surfaces.keys().copied().collect::<Vec<_>>() {
-        schedule_render(&handle, crtc, Duration::ZERO);
-    }
+    // 会话恢复视作用户活动：和 niri 一样重新点亮，并安排一次重画。
+    state.set_monitors_active(true);
+    state.request_redraw();
 }
 
 /// 设备被拔掉：摘掉输出、停止监听，然后等下一次 `Added` 重新打开。
@@ -551,6 +573,14 @@ fn setup_output(
         )
         .map_err(|err| anyhow::anyhow!("初始化 DRM 输出失败：{err}"))?;
 
+    // 如果在显示器关闭期间插上新屏幕，也要立刻把它的 CRTC 关掉，
+    // 否则新连接器会比其它屏幕先亮起来。
+    if !state.monitors_active
+        && let Err(err) = drm_output.with_compositor(|compositor| compositor.clear())
+    {
+        tracing::warn!(?crtc, "关闭新输出失败：{err}");
+    }
+
     // DRM 表面建好之后才登记输出：失败时不会留下一个没有扫描源的 `Output`。
     state.add_output(output.clone());
     tracing::info!(?crtc, name = %output.name(), "输出就绪");
@@ -608,6 +638,11 @@ fn connector_disconnected(state: &mut State, _connector: connector::Info, crtc: 
 
 /// 画一帧并排队等 vblank。空帧只安排下一次重画。
 fn render(state: &mut State, crtc: crtc::Handle) {
+    // 显示器关闭期间不提交任何帧；输入层点亮后会重新置位 needs_redraw。
+    if !state.monitors_active {
+        state.needs_redraw = false;
+        return;
+    }
     // 这一帧画的就是此刻的状态；安排渲染之后的变更已经被包含进来了。
     state.needs_redraw = false;
     tracing::trace!(?crtc, "按需出帧");
@@ -862,7 +897,7 @@ fn frame_finish(state: &mut State, crtc: crtc::Handle, metadata: &mut Option<Drm
 /// 延迟取「帧内 0.6 处」：刚 flip 完立刻重画会和客户端抢同一个 vblank，
 /// 把一帧的时间留给客户端重绘，端到端延迟接近一帧（anvil 同策略）。
 pub fn schedule_pending_frame(state: &mut State) {
-    if !state.needs_redraw {
+    if !state.monitors_active || !state.needs_redraw {
         return;
     }
     let Some(data) = state.udev_data.as_ref() else {

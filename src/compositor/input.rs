@@ -6,7 +6,8 @@
 use smithay::{
     backend::input::{
         AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
-        InputTime, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
+        InputTime, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+        PointerMotionEvent,
     },
     input::{
         keyboard::FilterResult,
@@ -26,8 +27,28 @@ const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
 const BTN_MIDDLE: u32 = 0x112;
 
+/// 哪些输入事件应该把关闭的显示器重新点亮。
+///
+/// 只认「用户主动操作」：按键按下、指针按键、移动、滚轮；设备增删、按键
+/// 释放等不算，避免触控板噪声或拔插设备把屏幕点亮。
+fn should_activate_monitors<I: InputBackend>(event: &InputEvent<I>) -> bool {
+    match event {
+        InputEvent::Keyboard { event, .. } => event.state() == KeyState::Pressed,
+        InputEvent::PointerButton { event, .. } => event.state() == ButtonState::Pressed,
+        InputEvent::PointerMotion { .. }
+        | InputEvent::PointerMotionAbsolute { .. }
+        | InputEvent::PointerAxis { .. } => true,
+        _ => false,
+    }
+}
+
 impl State {
     pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>) {
+        // 显示器关闭时，任意按键/指针活动都先把它点亮（与 niri 一致），
+        // 然后照常处理这个事件。
+        if !self.monitors_active && should_activate_monitors(&event) {
+            self.set_monitors_active(true);
+        }
         match event {
             InputEvent::Keyboard { event, .. } => self.on_keyboard::<I>(event),
             InputEvent::PointerMotion { event, .. } => self.on_pointer_motion::<I>(event),

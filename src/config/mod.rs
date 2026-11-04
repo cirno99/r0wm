@@ -424,6 +424,19 @@ mod tests {
     }
 
     #[test]
+    fn power_off_monitors_bind_parses() {
+        let config = parse(
+            r#"
+            binds {
+                Mod+Shift+P { power-off-monitors; }
+            }
+            "#,
+        );
+        assert_eq!(config.binds.len(), 1);
+        assert_eq!(config.binds[0].action, "power_off_monitors");
+    }
+
+    #[test]
     fn general_bar_and_runner_sections() {
         let config = parse(
             r##"

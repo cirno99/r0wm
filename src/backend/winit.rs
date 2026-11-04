@@ -173,6 +173,11 @@ fn init_winit(event_loop: &mut EventLoop<State>, state: &mut State) -> Result<()
 
 /// 画一帧（含自绘光标），然后把呈现结果与帧回调发出去。
 fn redraw(state: &mut State) {
+    // 显示器关闭期间不画；点亮时 `set_monitors_active(true)` 会重新置位。
+    if !state.monitors_active {
+        state.needs_redraw = false;
+        return;
+    }
     // 这一帧画的就是此刻的状态；画完之后的变更会重新置位。
     state.needs_redraw = false;
     tracing::trace!("按需出帧");

@@ -86,7 +86,7 @@ impl Binds {
 
     /// 内置默认表：`super` 系绑定，与 g0wm 的习惯一致。
     pub fn defaults(terminal: &str) -> Self {
-        let entries: [(&[&str], &str, &str, Option<&str>); 27] = [
+        let entries: [(&[&str], &str, &str, Option<&str>); 28] = [
             (&["super"], "h", "focus_column_left", None),
             (&["super"], "l", "focus_column_right", None),
             (&["super"], "k", "focus_row_up", None),
@@ -106,6 +106,8 @@ impl Binds {
             (&["super", "shift"], "q", "quit", None),
             (&["super", "shift"], "e", "reload", None),
             (&["super", "shift"], "t", "toggle_titlebar", None),
+            // 与 niri 一致：关闭显示器；下一次输入自动点亮。
+            (&["super", "shift"], "p", "power_off_monitors", None),
             (&["super"], "n", "notify_scroll", None),
             (&["super", "shift"], "n", "notify_open", None),
             (&["super", "ctrl"], "n", "notify_next", None),
@@ -218,6 +220,9 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(binds.lookup(&mods, &[o]), Some(&Action::MoveOutput));
+
+        let p = xkb::keysym_from_name("p", KEYSYM_CASE_INSENSITIVE);
+        assert_eq!(binds.lookup(&mods, &[p]), Some(&Action::PowerOffMonitors));
     }
 
     #[test]

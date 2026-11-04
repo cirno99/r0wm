@@ -559,6 +559,8 @@ fn parse_action(node: &Node) -> Option<(String, Option<String>)> {
         "notify_scroll" | "notifyscroll" => "notify_scroll".into(),
         "notify_actions" | "notifyactions" => "notify_actions".into(),
         "runner_toggle" | "runnertoggle" => "runner_toggle".into(),
+        "power_off_monitors" => "power_off_monitors".into(),
+        "power_on_monitors" => "power_on_monitors".into(),
         "quit" => "quit".into(),
         other => {
             tracing::warn!(action = other, "忽略 r0wm 还不支持的动作");

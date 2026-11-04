@@ -171,6 +171,9 @@ pub struct State {
     /// 画面是否有未画出来的变化。后端在事件循环空闲时据此决定要不要出帧，
     /// 没有变化就彻底不画——空闲桌面不该持续占用 GPU。
     pub needs_redraw: bool,
+    /// 显示器是否处于点亮状态；关闭时 udev 后端让 CRTC 进入 DPMS off，
+    /// 并且不再提交新帧。输入层会自动把它改回 `true`。
+    pub monitors_active: bool,
 
     /// winit 后端的渲染器与 damage 跟踪器；dmabuf 导入要直接拿到渲染器。
     #[cfg(feature = "winit")]
@@ -409,6 +412,7 @@ impl State {
             pointer_element: PointerElement::new(),
             layer_keyboard_focus: None,
             needs_redraw: true,
+            monitors_active: true,
             #[cfg(feature = "winit")]
             winit_data: None,
             #[cfg(feature = "udev")]

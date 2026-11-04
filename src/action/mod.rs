@@ -72,6 +72,10 @@ pub enum Action {
     Close,
     /// 重新加载配置。
     Reload,
+    /// 关闭所有显示器（DPMS off）；下一次输入会重新点亮。
+    PowerOffMonitors,
+    /// 重新点亮所有显示器（DPMS on）。
+    PowerOnMonitors,
     /// 退出合成器。
     Quit,
 }
@@ -141,6 +145,12 @@ impl Action {
             "runner_toggle" | "runnertoggle" => Self::RunnerToggle,
             "close" | "kill" => Self::Close,
             "reload" => Self::Reload,
+            "power_off_monitors" | "power-off-monitors" | "deactivate_monitors" => {
+                Self::PowerOffMonitors
+            }
+            "power_on_monitors" | "power-on-monitors" | "activate_monitors" => {
+                Self::PowerOnMonitors
+            }
             "quit" => Self::Quit,
             "spawn" => {
                 let argv: Vec<String> = arg
@@ -223,6 +233,22 @@ mod tests {
         assert_eq!(
             Action::parse("spawn", Some("foot --server")).unwrap(),
             Action::Spawn(vec!["foot".into(), "--server".into()])
+        );
+    }
+
+    #[test]
+    fn power_monitor_actions_parse() {
+        assert_eq!(
+            Action::parse("power_off_monitors", None).unwrap(),
+            Action::PowerOffMonitors
+        );
+        assert_eq!(
+            Action::parse("power-off-monitors", None).unwrap(),
+            Action::PowerOffMonitors
+        );
+        assert_eq!(
+            Action::parse("power_on_monitors", None).unwrap(),
+            Action::PowerOnMonitors
         );
     }
 
