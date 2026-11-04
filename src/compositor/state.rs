@@ -168,9 +168,12 @@ pub struct State {
     /// layer-shell 的独占键盘焦点；有值时窗口焦点不许抢键盘。
     pub layer_keyboard_focus: Option<WlSurface>,
 
-    /// 画面是否有未画出来的变化。后端在事件循环空闲时据此决定要不要出帧，
+    /// 画面是否有未画出来的变化。winit 后端在事件循环空闲时据此决定要不要出帧，
     /// 没有变化就彻底不画——空闲桌面不该持续占用 GPU。
     pub needs_redraw: bool,
+    /// 每次请求重绘都自增。udev 后端用它判断某块输出是否已经画过最新状态，
+    /// 避免同一轮里给同一个 CRTC 排多次重绘定时器。
+    pub redraw_serial: u64,
     /// 显示器是否处于点亮状态；关闭时 udev 后端让 CRTC 进入 DPMS off，
     /// 并且不再提交新帧。输入层会自动把它改回 `true`。
     pub monitors_active: bool,
@@ -412,6 +415,7 @@ impl State {
             pointer_element: PointerElement::new(),
             layer_keyboard_focus: None,
             needs_redraw: true,
+            redraw_serial: 1,
             monitors_active: true,
             #[cfg(feature = "winit")]
             winit_data: None,
@@ -2445,6 +2449,7 @@ impl State {
     /// 同一轮里多次标记只会画一次。
     pub fn request_redraw(&mut self) {
         self.needs_redraw = true;
+        self.redraw_serial = self.redraw_serial.wrapping_add(1);
     }
 
     /// 取走重绘请求；返回 `true` 表示这一轮该画了。

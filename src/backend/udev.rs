@@ -100,15 +100,64 @@ render_elements! {
     Overlay=OverlayElement<GlesRenderer>,
 }
 
+/// 单块输出的出帧节拍。
+///
+/// `frame_pending` 表示已经提交给 DRM、正在等 vblank；`render_queued` 表示
+/// 已经插进 calloop 的重绘定时器还没触发。两者都为空时才允许再排一次，
+/// 否则指针每动一下就会多排一个定时器，同一帧里把画面重复合成很多遍。
+struct FramePacer {
+    frame_pending: bool,
+    render_queued: bool,
+    /// 上一次 flip 完成的时间；用来把下一次绘制延到帧内 0.6 处。
+    last_flip: Instant,
+    /// 已经包含进某次渲染的 `State::redraw_serial`。
+    rendered_serial: u64,
+}
+
+impl FramePacer {
+    fn new(now: Instant) -> Self {
+        Self {
+            frame_pending: false,
+            render_queued: false,
+            last_flip: now,
+            rendered_serial: 0,
+        }
+    }
+
+    /// 这轮空闲回调是否应该给这块输出排一次重绘。
+    fn should_schedule(&mut self, serial: u64, now: Instant, stale: Duration) -> bool {
+        // 万一 vblank 事件丢了，超过两帧就当作已完成，免得画面永久冻住。
+        if self.frame_pending && now.saturating_duration_since(self.last_flip) >= stale {
+            self.frame_pending = false;
+        }
+        !self.frame_pending && !self.render_queued && self.rendered_serial < serial
+    }
+
+    fn mark_queued(&mut self) {
+        self.render_queued = true;
+    }
+
+    /// 定时器已触发。此刻的状态已经覆盖到 `serial`，之后再有请求才算新变化。
+    fn begin_render(&mut self, serial: u64) {
+        self.render_queued = false;
+        self.rendered_serial = serial;
+    }
+
+    fn mark_pending(&mut self) {
+        self.frame_pending = true;
+    }
+
+    fn mark_flipped(&mut self, now: Instant) {
+        self.frame_pending = false;
+        self.last_flip = now;
+    }
+}
+
 /// 一个连接器对应的模式与呈现目标。
 struct SurfaceData {
     output: Output,
     drm_output: UdevOutput,
-    /// 已经排进队列、正在等 vblank 的帧。有值时不再重复提交，
-    /// 否则一帧内容会被拆成多次 flip。
-    frame_pending: bool,
-    /// 上一次 flip 完成的时间；用来把下一次绘制延到帧内 0.6 处。
-    last_flip: Instant,
+    pacer: FramePacer,
 }
 
 /// 一块已经打开的 GPU。
@@ -157,7 +206,7 @@ impl UdevData {
                 tracing::warn!(?crtc, "关闭输出失败：{err}");
             }
             // clear() 已经把排队中的帧丢掉了，别让调度器继续等 vblank。
-            surface.frame_pending = false;
+            surface.pacer.frame_pending = false;
         }
     }
 }
@@ -584,21 +633,16 @@ fn setup_output(
     // DRM 表面建好之后才登记输出：失败时不会留下一个没有扫描源的 `Output`。
     state.add_output(output.clone());
     tracing::info!(?crtc, name = %output.name(), "输出就绪");
-    let handle = state
-        .udev_data
-        .as_ref()
-        .map(|data| data.handle.clone())
-        .context("udev 后端尚未初始化")?;
     device.surfaces.insert(
         crtc,
         SurfaceData {
             output,
             drm_output,
-            frame_pending: false,
-            last_flip: Instant::now(),
+            pacer: FramePacer::new(Instant::now()),
         },
     );
-    schedule_render(&handle, crtc, Duration::ZERO);
+    // 不直接排定时器：交给空闲回调统一调度，串行号才会与其它输出一致。
+    state.request_redraw();
     Ok(())
 }
 
@@ -638,13 +682,24 @@ fn connector_disconnected(state: &mut State, _connector: connector::Info, crtc: 
 
 /// 画一帧并排队等 vblank。空帧只安排下一次重画。
 fn render(state: &mut State, crtc: crtc::Handle) {
+    // 定时器已经触发：先清掉“已排队”标记，并记下本次渲染覆盖到的变更序号。
+    let serial = state.redraw_serial;
+    let Some(device) = state
+        .udev_data
+        .as_mut()
+        .and_then(|data| data.device.as_mut())
+    else {
+        return;
+    };
+    let Some(surface) = device.surfaces.get_mut(&crtc) else {
+        return;
+    };
+    surface.pacer.begin_render(serial);
+
     // 显示器关闭期间不提交任何帧；输入层点亮后会重新置位 needs_redraw。
     if !state.monitors_active {
-        state.needs_redraw = false;
         return;
     }
-    // 这一帧画的就是此刻的状态；安排渲染之后的变更已经被包含进来了。
-    state.needs_redraw = false;
     tracing::trace!(?crtc, "按需出帧");
     // 每个 CRTC 对应自己的输出；不能拿「当前焦点输出」去画别的屏。
     let Some(output) = state
@@ -791,7 +846,7 @@ fn render_device(
                     tracing::warn!("提交帧失败：{err}");
                 } else {
                     // 帧在等 vblank；这之前不再提交新帧。
-                    surface.frame_pending = true;
+                    surface.pacer.mark_pending();
                 }
             }
 
@@ -858,8 +913,7 @@ fn frame_finish(state: &mut State, crtc: crtc::Handle, metadata: &mut Option<Drm
         }
     };
     // 这一帧已经上屏，下一帧可以重新排队了。
-    surface.frame_pending = false;
-    surface.last_flip = Instant::now();
+    surface.pacer.mark_flipped(Instant::now());
     if let Some(Some(mut feedback)) = user_data {
         let refresh = output
             .current_mode()
@@ -891,48 +945,36 @@ fn frame_finish(state: &mut State, crtc: crtc::Handle, metadata: &mut Option<Drm
 
 /// 事件循环空闲时决定要不要出帧。
 ///
-/// 只有在画面变化（`State::needs_redraw`）且这块输出没有帧在等 vblank 时
-/// 才安排一帧；空闲桌面的 GPU/CPU 占用因此会降到接近零。
+/// 每块输出自己记录「已画到哪个变更序号」「是否有重绘定时器在排队」
+/// 「是否有帧在等 vblank」，三者互不干扰：指针连续移动只会合进同一帧，
+/// 一块屏的在途帧也不会拖住另一块屏。
 ///
 /// 延迟取「帧内 0.6 处」：刚 flip 完立刻重画会和客户端抢同一个 vblank，
 /// 把一帧的时间留给客户端重绘，端到端延迟接近一帧（anvil 同策略）。
 pub fn schedule_pending_frame(state: &mut State) {
-    if !state.monitors_active || !state.needs_redraw {
+    if !state.monitors_active {
         return;
     }
-    let Some(data) = state.udev_data.as_ref() else {
+    let serial = state.redraw_serial;
+    let now = Instant::now();
+    let Some(data) = state.udev_data.as_mut() else {
         return;
     };
-    let Some(device) = data.device.as_ref() else {
-        return;
-    };
-    // 已经有帧在等 vblank：等它回来再算，别在同一帧里连排好几次。
-    // 万一 vblank 事件丢了，超过两帧就重置，免得画面永久冻住。
-    let stale = device
-        .surfaces
-        .values()
-        .next()
-        .map(|surface| frame_duration(&surface.output) * 2)
-        .unwrap_or(Duration::from_millis(34));
-    if device
-        .surfaces
-        .values()
-        .any(|surface| surface.frame_pending && surface.last_flip.elapsed() < stale)
-    {
-        return;
-    }
     let handle = data.handle.clone();
-    let targets: Vec<(crtc::Handle, Duration)> = device
-        .surfaces
-        .iter()
-        .map(|(crtc, surface)| {
-            let delay = repaint_delay(&surface.output)
-                .checked_sub(surface.last_flip.elapsed())
-                .unwrap_or(Duration::ZERO);
-            (*crtc, delay)
-        })
-        .collect();
-    state.needs_redraw = false;
+    let Some(device) = data.device.as_mut() else {
+        return;
+    };
+    let mut targets = Vec::new();
+    for (crtc, surface) in device.surfaces.iter_mut() {
+        let stale = frame_duration(&surface.output) * 2;
+        if !surface.pacer.should_schedule(serial, now, stale) {
+            continue;
+        }
+        let delay = repaint_delay(&surface.output)
+            .saturating_sub(now.saturating_duration_since(surface.pacer.last_flip));
+        surface.pacer.mark_queued();
+        targets.push((*crtc, delay));
+    }
     for (crtc, delay) in targets {
         schedule_render(&handle, crtc, delay);
     }
@@ -1063,5 +1105,69 @@ mod tests {
             ),
             Some(Point::from((135, 135)))
         );
+    }
+
+    /// 指针连续移动会不断 `request_redraw`；在定时器触发前只允许排一次。
+    #[test]
+    fn pacer_coalesces_a_burst_of_requests_into_one_render() {
+        let t0 = Instant::now();
+        let stale = Duration::from_millis(34);
+        let mut pacer = FramePacer::new(t0);
+
+        assert!(pacer.should_schedule(1, t0, stale));
+        pacer.mark_queued();
+        // 定时器还没触发：后面 49 次指针事件都不该再排定时器。
+        for serial in 2..=50 {
+            assert!(!pacer.should_schedule(serial, t0, stale));
+        }
+
+        // 渲染开始后，排位清空；只有渲染开始之后的新变化才需要下一帧。
+        pacer.begin_render(50);
+        assert!(!pacer.should_schedule(50, t0, stale));
+        assert!(pacer.should_schedule(51, t0, stale));
+    }
+
+    /// 已经有帧在等 vblank 时不再叠帧；vblank 回来后才允许排下一帧。
+    #[test]
+    fn pacer_waits_for_vblank_before_the_next_frame() {
+        let t0 = Instant::now();
+        let stale = Duration::from_millis(34);
+        let mut pacer = FramePacer::new(t0);
+
+        pacer.begin_render(1);
+        pacer.mark_pending();
+
+        assert!(!pacer.should_schedule(2, t0 + Duration::from_millis(8), stale));
+        pacer.mark_flipped(t0 + Duration::from_millis(16));
+        assert!(pacer.should_schedule(2, t0 + Duration::from_millis(16), stale));
+    }
+
+    /// 一块屏在等 vblank 不能拖住另一块屏。
+    #[test]
+    fn one_output_waiting_for_vblank_does_not_block_another() {
+        let t0 = Instant::now();
+        let now = t0 + Duration::from_millis(8);
+        let stale = Duration::from_millis(34);
+        let mut left = FramePacer::new(t0);
+        let mut right = FramePacer::new(t0);
+
+        left.begin_render(1);
+        left.mark_pending();
+
+        assert!(!left.should_schedule(2, now, stale));
+        assert!(right.should_schedule(2, now, stale));
+    }
+
+    /// vblank 事件丢失时两帧后自动恢复，避免画面永久冻住。
+    #[test]
+    fn pacer_recovers_when_a_vblank_is_lost() {
+        let t0 = Instant::now();
+        let stale = Duration::from_millis(34);
+        let mut pacer = FramePacer::new(t0);
+
+        pacer.begin_render(1);
+        pacer.mark_pending();
+
+        assert!(pacer.should_schedule(2, t0 + Duration::from_millis(50), stale));
     }
 }
