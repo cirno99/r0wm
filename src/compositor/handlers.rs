@@ -49,6 +49,7 @@ use smithay::{
             primary_selection::{
                 PrimarySelectionHandler, PrimarySelectionState, set_primary_focus,
             },
+            wlr_data_control::{DataControlHandler, DataControlState},
         },
         shell::{
             wlr_layer::{
@@ -703,6 +704,12 @@ impl SelectionHandler for State {
         }
         #[cfg(not(feature = "xwayland"))]
         let _ = (ty, mime_type, fd);
+    }
+}
+
+impl DataControlHandler for State {
+    fn data_control_state(&mut self) -> &mut DataControlState {
+        &mut self.data_control_state
     }
 }
 

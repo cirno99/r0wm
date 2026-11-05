@@ -35,7 +35,10 @@ use smithay::{
         input_method::InputMethodManagerState,
         output::OutputManagerState,
         presentation::PresentationState,
-        selection::{data_device::DataDeviceState, primary_selection::PrimarySelectionState},
+        selection::{
+            data_device::DataDeviceState, primary_selection::PrimarySelectionState,
+            wlr_data_control::DataControlState,
+        },
         shell::{
             wlr_layer::{KeyboardInteractivity, WlrLayerShellState},
             xdg::{XdgShellState, decoration::XdgDecorationState},
@@ -193,6 +196,8 @@ pub struct State {
     pub seat_state: SeatState<Self>,
     pub data_device_state: DataDeviceState,
     pub primary_selection_state: PrimarySelectionState,
+    /// wlr-data-control：剪贴板管理器（wl-paste --watch、clipvault 等）靠它读取选区变化。
+    pub data_control_state: DataControlState,
     pub popups: PopupManager,
     pub seat: Seat<Self>,
     pub xdg_decoration_state: XdgDecorationState,
@@ -265,6 +270,12 @@ impl State {
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&display_handle);
         let data_device_state = DataDeviceState::new::<Self>(&display_handle);
         let primary_selection_state = PrimarySelectionState::new::<Self>(&display_handle);
+        // 不限制客户端，桌面会话里的剪贴板管理器需要同时访问普通选区和主选区。
+        let data_control_state = DataControlState::new::<Self, _>(
+            &display_handle,
+            Some(&primary_selection_state),
+            |_| true,
+        );
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&display_handle);
         let xdg_activation_state = XdgActivationState::new::<Self>(&display_handle);
         let layer_shell_state = WlrLayerShellState::new::<Self>(&display_handle);
@@ -428,6 +439,7 @@ impl State {
             seat_state,
             data_device_state,
             primary_selection_state,
+            data_control_state,
             popups: PopupManager::default(),
             seat,
             xdg_decoration_state,
