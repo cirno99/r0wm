@@ -169,10 +169,10 @@ impl Shell {
             .and_then(|layouts| layouts.home_of(id));
 
         if layer == Layer::Tiled
-            && let Some(home) = home
+            && home.is_some()
             && let Some(layouts) = self.layouts_mut(&old_output)
         {
-            layouts.remove(home, id);
+            layouts.remove(id);
         }
         if let Some(entry) = self.find_mut(id) {
             entry.output = new_output.to_string();
@@ -248,7 +248,7 @@ impl Shell {
         if removed.layer == Layer::Tiled
             && let Some(layouts) = self.layouts_mut(&removed.output)
         {
-            layouts.remove(removed.tags, id);
+            layouts.remove(id);
         }
         Some(id)
     }
@@ -570,9 +570,7 @@ impl Shell {
                 .and_then(|tag| self.mru_in_tag(&output, tag))
                 .filter(|focused| *focused != id);
             if let Some(layouts) = self.layouts_mut(&output) {
-                if let Some(old) = old_home {
-                    layouts.remove(old, id);
-                }
+                layouts.remove(id);
                 if let Some(new) = new_home {
                     layouts.insert(new, focused, id);
                 }
@@ -587,7 +585,7 @@ impl Shell {
     /// 可见集合变化后，把「家」已不可见但仍有可见 tag 的平铺窗口换到新行。
     fn rehome_visible(&mut self, output: &str) {
         let visible = self.visible_tags(output);
-        let moves: Vec<(WindowId, u32, u32)> = self
+        let moves: Vec<(WindowId, u32)> = self
             .windows
             .iter()
             .filter(|entry| entry.layer == Layer::Tiled && entry.output == output)
@@ -597,14 +595,14 @@ impl Shell {
                     return None;
                 }
                 let target = lowest_tag(entry.tags & visible)?;
-                (target != home).then_some((entry.id, home, target))
+                (target != home).then_some((entry.id, target))
             })
             .collect();
 
-        for (id, from, to) in moves {
+        for (id, to) in moves {
             let focused = self.mru_in_tag(output, to).filter(|focused| *focused != id);
             if let Some(layouts) = self.layouts_mut(output) {
-                layouts.remove(from, id);
+                layouts.remove(id);
                 layouts.insert(to, focused, id);
             }
         }
@@ -639,10 +637,10 @@ impl Shell {
         });
 
         if was_tiled
-            && let Some(tag) = home
+            && home.is_some()
             && let Some(layouts) = self.layouts_mut(&output)
         {
-            layouts.remove(tag, id);
+            layouts.remove(id);
         }
         if let Some(entry) = self.find_mut(id) {
             entry.layer = layer;

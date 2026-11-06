@@ -366,8 +366,15 @@ impl WorkspaceSet {
         }
     }
 
-    pub fn remove(&mut self, tag: u32, id: u64) {
-        if let Some(workspace) = self.workspace_mut(tag) {
+    /// 按窗口 id 移除，自动定位它当前所在的「家」行。
+    ///
+    /// 不能按 tag 掩码的最低位去猜：多 tag 窗口可能已被 `rehome_visible`
+    /// 搬到掩码里更高的可见 tag，猜错会去删另一行的树。
+    pub fn remove(&mut self, id: u64) {
+        let Some(tag) = self.home_of(id) else {
+            return;
+        };
+        if let Some(workspace) = self.workspaces.get_mut(&tag) {
             workspace.remove(id);
         }
     }
@@ -739,6 +746,22 @@ mod tests {
     }
 
     #[test]
+    fn remove_uses_the_windows_home_tag() {
+        let mut set = WorkspaceSet::new(TiledLayout::Bsp, width());
+        // tag 1 有两扇窗（树是 Split），id=3 实际归属 tag 2。
+        set.insert(0b1, None, 1);
+        set.insert(0b1, Some(1), 2);
+        set.insert(0b10, None, 3);
+
+        // 旧实现按掩码最低位（tag 1）去删，会在另一棵树里找不到 3 而 panic。
+        set.remove(3);
+
+        assert_eq!(set.home_of(3), None);
+        assert_eq!(set.workspace(0b1).unwrap().order(), vec![1, 2]);
+        assert!(set.workspace(0b10).unwrap().is_empty());
+    }
+
+    #[test]
     fn home_of_reports_layout_membership() {
         let mut set = WorkspaceSet::new(TiledLayout::Bsp, width());
         set.insert(0b10, None, 7);
@@ -751,7 +774,7 @@ mod tests {
     fn workspaces_are_independent_per_tag() {
         let mut set = WorkspaceSet::new(TiledLayout::Scroll, width());
         set.insert(0b1, None, 1);
-        set.remove(0b1, 1);
+        set.remove(1);
         set.insert(0b10, None, 1);
 
         assert!(set.workspace(0b1).unwrap().is_empty());
