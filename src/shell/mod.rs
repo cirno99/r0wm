@@ -9,7 +9,10 @@
 //! 布局、焦点栈缝起来。
 
 use smithay::{
-    desktop::Window, reexports::wayland_server::protocol::wl_surface::WlSurface,
+    desktop::Window,
+    reexports::wayland_server::{
+        Resource, backend::ObjectId, protocol::wl_surface::WlSurface,
+    },
     wayland::seat::WaylandFocus,
 };
 
@@ -117,6 +120,12 @@ impl FocusStack {
 pub struct Shell {
     next_id: WindowId,
     windows: Vec<ManagedWindow>,
+    /// `WindowId` → `windows` 下标。线性查找在渲染/命中路径上每帧被调用很多次。
+    indices: HashMap<WindowId, usize>,
+    /// 窗口句柄 → id。`Window` 的 Hash/Eq 基于内部 id，和原来的相等比较一致。
+    ids_by_window: HashMap<Window, WindowId>,
+    /// 顶层 surface 的 `ObjectId` → id，供 pointer 命中与缩放广播使用。
+    ids_by_surface: HashMap<ObjectId, WindowId>,
     focus: FocusStack,
     /// 每个输出一套 tag/布局状态（`CONTEXT.md`「行按输出分组」）。
     layouts: HashMap<String, WorkspaceSet>,
@@ -129,6 +138,9 @@ impl Shell {
         Self {
             next_id: 1,
             windows: Vec::new(),
+            indices: HashMap::new(),
+            ids_by_window: HashMap::new(),
+            ids_by_surface: HashMap::new(),
             focus: FocusStack::default(),
             layouts: HashMap::new(),
             default_layout,
@@ -217,9 +229,13 @@ impl Shell {
                 .insert(tags, focused, id);
         }
 
+        // 索引要先于把窗口移进表里准备好：`Window` 的句柄与顶层 surface 都只在这里
+        // 变化一次，之后查找都走哈希。
+        let surface_id = window.wl_surface().map(|surface| surface.id());
+        let index = self.windows.len();
         self.windows.push(ManagedWindow {
             id,
-            window,
+            window: window.clone(),
             output: output.to_string(),
             layer,
             tags,
@@ -231,6 +247,11 @@ impl Shell {
             title: None,
             app_id: None,
         });
+        self.indices.insert(id, index);
+        self.ids_by_window.insert(window, id);
+        if let Some(surface_id) = surface_id {
+            self.ids_by_surface.insert(surface_id, id);
+        }
         self.focus.set(id);
         id
     }
@@ -242,8 +263,17 @@ impl Shell {
     }
 
     pub fn remove_by_id(&mut self, id: WindowId) -> Option<WindowId> {
-        let index = self.windows.iter().position(|w| w.id == id)?;
+        let index = self.indices.get(&id).copied()?;
         let removed = self.windows.remove(index);
+        self.indices.remove(&id);
+        self.ids_by_window.remove(&removed.window);
+        if let Some(surface) = removed.window.wl_surface() {
+            self.ids_by_surface.remove(&surface.id());
+        }
+        // `Vec::remove` 会把后面的窗口整体前移，下标跟着更新。
+        for (offset, entry) in self.windows[index..].iter().enumerate() {
+            self.indices.insert(entry.id, index + offset);
+        }
         self.focus.remove(id);
         if removed.layer == Layer::Tiled
             && let Some(layouts) = self.layouts_mut(&removed.output)
@@ -254,26 +284,23 @@ impl Shell {
     }
 
     pub fn find(&self, id: WindowId) -> Option<&ManagedWindow> {
-        self.windows.iter().find(|w| w.id == id)
+        self.indices
+            .get(&id)
+            .and_then(|index| self.windows.get(*index))
     }
 
     pub fn find_mut(&mut self, id: WindowId) -> Option<&mut ManagedWindow> {
-        self.windows.iter_mut().find(|w| w.id == id)
+        let index = *self.indices.get(&id)?;
+        self.windows.get_mut(index)
     }
 
     pub fn id_of_window(&self, window: &Window) -> Option<WindowId> {
-        self.windows
-            .iter()
-            .find(|w| &w.window == window)
-            .map(|w| w.id)
+        self.ids_by_window.get(window).copied()
     }
 
     /// 按顶层 surface 找窗口。X11 窗口用 XWayland 自己的 wl_surface 关联。
     pub fn id_of_surface(&self, surface: &WlSurface) -> Option<WindowId> {
-        self.windows
-            .iter()
-            .find(|w| w.window.wl_surface().as_deref() == Some(surface))
-            .map(|w| w.id)
+        self.ids_by_surface.get(&surface.id()).copied()
     }
 
     pub fn window(&self, id: WindowId) -> Option<&Window> {
@@ -303,8 +330,7 @@ impl Shell {
 
     /// 当前焦点窗口；已经被移除的 id 会从栈里清掉。
     pub fn focus(&mut self) -> Option<WindowId> {
-        self.focus
-            .prune(|id| self.windows.iter().any(|w| w.id == id));
+        self.focus.prune(|id| self.indices.contains_key(&id));
         self.focus.current()
     }
 

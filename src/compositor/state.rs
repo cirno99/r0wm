@@ -234,25 +234,44 @@ pub struct State {
 /// 与输出相交。scroll 的行会滚到输出边界，直接渲染全局 `Space` 会把窗口的
 /// 越界部分画到邻屏；而如果为了避免这一点把跨边界的窗口整个 unmap，本输出
 /// 上本来该可见的那部分也会一起消失（表现就是「focus 左边窗口时右边的窗口
-/// 不见了」）。所以渲染时按 `Shell` 里的归属过滤，邻屏什么都不画。
+/// 不见了」）。所以多输出时按 `Shell` 里的归属过滤，邻屏什么都不画。
 ///
+/// 单输出时过滤结果与全局 `Space` 完全相同，直接借用即可，不必每帧新建。
 /// 临时 `Space` 在销毁前必须 `unmap_output`：`map_output` 会把位置写进输出
 /// 的 data_map（按 Space id 索引），不清理的话每帧都会留下一条。
-pub struct RenderSpace {
-    space: Space<Window>,
-    output: Output,
+pub enum RenderSpace<'a> {
+    /// 单输出：直接用合成器的全局空间（生命周期跟随 `State`）。
+    Shared(&'a Space<Window>),
+    /// 多输出：过滤后的临时空间，销毁时要摘掉输出位置。
+    Filtered {
+        space: Space<Window>,
+        output: Output,
+    },
 }
 
-impl RenderSpace {
+impl RenderSpace<'_> {
     pub fn space(&self) -> &Space<Window> {
-        &self.space
+        match self {
+            Self::Shared(space) => space,
+            Self::Filtered { space, .. } => space,
+        }
     }
 }
 
-impl Drop for RenderSpace {
+impl Drop for RenderSpace<'_> {
     fn drop(&mut self) {
-        self.space.unmap_output(&self.output);
+        if let Self::Filtered { space, output } = self {
+            space.unmap_output(output);
+        }
     }
+}
+
+/// 指针命中结果：最深的 surface、它在全局坐标里的位置，以及命中的窗口。
+pub struct SurfaceHit {
+    pub surface: WlSurface,
+    pub location: Point<f64, Logical>,
+    /// 命中普通窗口时给出窗口；layer-shell 表面没有窗口。
+    pub window: Option<Window>,
 }
 
 impl State {
@@ -1593,8 +1612,12 @@ impl State {
         {
             return;
         }
-        // 浮动窗口拖动/缩放时几何每帧都在变，位置在这一帧重新算一遍。
-        self.sync_title_placements();
+        // 位置变化点（重排、拖拽、跨输出）都已自行同步；这里只补上唯一
+        // 不经过 arrange/grab 的路径：客户端自己提交了新的浮动窗口尺寸。
+        let visible = self.shell.visible_tags(&name);
+        if self.title_placements_outdated(&name, visible) {
+            self.sync_title_placements();
+        }
         let scale = output.current_scale().fractional_scale();
         let focused = self.shell.focus();
         let (hovered, placements) = match self.title_bars.get(&name) {
@@ -1715,6 +1738,27 @@ impl State {
                 .unwrap_or(self.work_area);
             self.place_titles(&name, area, th, visible);
         }
+    }
+
+    /// 标题条位置是否已经过时。
+    ///
+    /// 平铺切片随布局变化，由 `arrange` / [`State::sync_title_placements`] 维护；
+    /// 浮动窗口的位置由拖拽 grab 同步。唯一会绕过这两条路的是客户端自己提交
+    /// 了新的浮动窗口尺寸（例如交互缩放的最后一帧、应用自改大小），这里只检查
+    /// 这一条，避免每帧做全量重算。
+    fn title_placements_outdated(&self, output: &str, visible: u32) -> bool {
+        let Some(titles) = self.title_bars.get(output) else {
+            return false;
+        };
+        titles.placements().iter().any(|slot| {
+            let Some(entry) = self.shell.find(slot.id) else {
+                return false;
+            };
+            entry.layer == Layer::Floating
+                && tag_visible(entry.tags, entry.sticky, visible)
+                && self.owner_output(&entry.window).as_deref() == Some(output)
+                && slot.rect.size.w != entry.window.geometry().size.w.max(1)
+        })
     }
 
     /// 请求客户端关闭窗口（基线 `client_send_close`）。
@@ -1999,8 +2043,28 @@ impl State {
     }
 
     /// 为某个输出构建只含本输出窗口的渲染视图。
-    pub fn render_space_for_output(&self, output: &Output) -> RenderSpace {
+    pub fn render_space_for_output(&self, output: &Output) -> RenderSpace<'_> {
         let name = output.name();
+        // 单输出下，只要所有窗口的中心都落在这块输出里，过滤结果就与全局
+        // `Space` 完全一致：直接借用，省掉每帧新建 Space 和逐元素 map_element
+        // （后者内部是线性查重）。窗口中心跑到输出外（例如浮动窗口被拖到半屏外）
+        // 时仍走过滤路径，保持与多输出相同的可见性语义。
+        if self.outputs.len() == 1
+            && self.outputs.first() == Some(output)
+            && self.space.elements().all(|window| {
+                self.space
+                    .element_geometry(window)
+                    .is_some_and(|geometry| {
+                        let center = geometry.loc.to_f64() + geometry.size.to_f64() / 2.0;
+                        self.space
+                            .output_under(center)
+                            .any(|under| under == output)
+                    })
+            })
+        {
+            return RenderSpace::Shared(&self.space);
+        }
+
         let mut space = Space::default();
         if let Some(geo) = self.space.output_geometry(output) {
             space.map_output(output, geo.loc);
@@ -2014,17 +2078,17 @@ impl State {
                 space.map_element(window.clone(), location, false);
             }
         }
-        RenderSpace {
+        RenderSpace::Filtered {
             space,
             output: output.clone(),
         }
     }
 
-    /// 指针下最深的 wayland surface，以及它在全局坐标里的位置。
-    pub fn surface_under(
-        &self,
-        pos: Point<f64, Logical>,
-    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+    /// 指针下最深的 wayland surface，以及它所属的窗口和全局坐标。
+    ///
+    /// 焦点跟随和指针分发共用这一份结果，避免每次指针移动都把 layer 与窗口
+    /// 命中测试做两遍。
+    pub fn surface_hit(&self, pos: Point<f64, Logical>) -> Option<SurfaceHit> {
         use smithay::desktop::WindowSurfaceType;
         use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
 
@@ -2041,9 +2105,13 @@ impl State {
                     .layer_geometry(surface)
                     .map(|geometry| geometry.loc.to_f64())
                     .unwrap_or_default();
-                let (wl_surface, point) =
+                let (surface, point) =
                     surface.surface_under(pos - origin - location, WindowSurfaceType::ALL)?;
-                Some((wl_surface, point.to_f64() + location + origin))
+                Some(SurfaceHit {
+                    surface,
+                    location: (point.to_f64() + location + origin),
+                    window: None,
+                })
             };
             for layer in [WlrLayer::Overlay, WlrLayer::Top] {
                 if let Some(hit) = layer_hit(layer) {
@@ -2055,7 +2123,11 @@ impl State {
                 && let Some((surface, point)) =
                     window.surface_under(pos - location.to_f64(), WindowSurfaceType::ALL)
             {
-                return Some((surface, (point + location).to_f64()));
+                return Some(SurfaceHit {
+                    surface,
+                    location: (point + location).to_f64(),
+                    window: Some(window),
+                });
             }
             for layer in [WlrLayer::Bottom, WlrLayer::Background] {
                 if let Some(hit) = layer_hit(layer) {
@@ -2068,8 +2140,20 @@ impl State {
         self.window_under_owned(pos).and_then(|(window, location)| {
             window
                 .surface_under(pos - location.to_f64(), WindowSurfaceType::ALL)
-                .map(|(surface, point)| (surface, (point + location).to_f64()))
+                .map(|(surface, point)| SurfaceHit {
+                    surface,
+                    location: (point + location).to_f64(),
+                    window: Some(window),
+                })
         })
+    }
+
+    /// 指针下最深的 wayland surface，以及它在全局坐标里的位置。
+    pub fn surface_under(
+        &self,
+        pos: Point<f64, Logical>,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        self.surface_hit(pos).map(|hit| (hit.surface, hit.location))
     }
 
     /// 指针是否落在窗口之上的 layer-shell 表面（bar、菜单等）。

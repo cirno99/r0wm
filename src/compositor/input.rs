@@ -9,6 +9,7 @@ use smithay::{
         InputTime, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
         PointerMotionEvent,
     },
+    desktop::Window,
     input::{
         keyboard::FilterResult,
         pointer::{AxisFrame, ButtonEvent, Focus, MotionEvent},
@@ -192,15 +193,24 @@ impl State {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
-        // 焦点跟随鼠标：悬停到窗口上就切键盘/动作焦点。
+        // 命中测试只做一次：焦点跟随和指针分发共用同一份结果。
+        let mut hit = self.surface_hit(position);
+        let mut refocused = false;
         if !pointer.is_grabbed() {
-            self.focus_window_under_pointer(position);
+            refocused = self.focus_window_under_pointer(
+                position,
+                hit.as_ref().and_then(|hit| hit.window.as_ref()),
+            );
+        }
+        // 焦点切换可能触发 scroll 行内滚动，窗口在 arrange 后会换位置；
+        // 这时重新取一次，保证发给客户端的坐标与画面一致。
+        if refocused {
+            hit = self.surface_hit(position);
         }
         let serial = SERIAL_COUNTER.next_serial();
-        let under = self.surface_under(position);
         pointer.motion(
             self,
-            under,
+            hit.map(|hit| (hit.surface, hit.location)),
             &MotionEvent {
                 location: position,
                 serial,
@@ -212,26 +222,32 @@ impl State {
 
     /// 焦点跟随鼠标：指针悬停在某个普通窗口上时把焦点切过去。
     ///
-    /// layer-shell（bar/菜单）、合成器自绘的标题条与 bar 不属于窗口，
-    /// 它们上方保持原焦点；有 layer 持有键盘时也不抢。
-    fn focus_window_under_pointer(&mut self, position: Point<f64, Logical>) {
+    /// `window` 是命中的窗口（来自 [`State::surface_hit`]）；layer-shell
+    /// （bar/菜单）与合成器自绘的标题条不是窗口，它们上方保持原焦点。
+    /// 返回是否真的换了焦点。
+    fn focus_window_under_pointer(
+        &mut self,
+        position: Point<f64, Logical>,
+        window: Option<&Window>,
+    ) -> bool {
         if self.layer_keyboard_focus.is_some()
             || self.pointer_over_layer(position)
             || self.bar_contains(position)
             || self.title_hit(position).is_some()
         {
-            return;
+            return false;
         }
-        let Some((window, _)) = self.window_under_owned(position) else {
-            return;
+        let Some(window) = window else {
+            return false;
         };
-        let Some(id) = self.shell.id_of_window(&window) else {
-            return;
+        let Some(id) = self.shell.id_of_window(window) else {
+            return false;
         };
         if self.shell.focus() == Some(id) {
-            return;
+            return false;
         }
         self.focus_window(Some(id), SERIAL_COUNTER.next_serial());
+        true
     }
 
     /// 把指针瞬移到 `position`，像真实移动一样更新客户端焦点（切输出时用）。

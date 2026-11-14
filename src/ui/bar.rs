@@ -18,7 +18,7 @@ use smithay::{
             },
         },
     },
-    utils::{Logical, Physical, Point, Rectangle, Size, Transform},
+    utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transform},
 };
 
 use super::icon::Icon;
@@ -411,15 +411,31 @@ impl Bar {
             }
         }
         let (phys_w, phys_h) = (pixmap.width, pixmap.height);
-        let opaque = vec![Rectangle::from_size(Size::from((phys_w, phys_h)))];
-        self.buffer = Some(MemoryRenderBuffer::from_slice(
-            &pixmap.data,
-            Fourcc::Argb8888,
-            (phys_w, phys_h),
-            1,
-            Transform::Normal,
-            Some(opaque),
-        ));
+        if self.buffer_size == (phys_w, phys_h)
+            && let Some(buffer) = self.buffer.as_mut()
+        {
+            // 尺寸没变就复用同一块 `MemoryRenderBuffer`：纹理不用重建，
+            // 这里只把新像素写回去并标记整条 bar 的 damage。
+            let mut ctx = buffer.render();
+            let data = pixmap.data.as_slice();
+            let _ = ctx.draw(|mem| {
+                let len = mem.len().min(data.len());
+                mem[..len].copy_from_slice(&data[..len]);
+                Ok::<_, std::convert::Infallible>(vec![Rectangle::<i32, Buffer>::from_size(
+                    Size::from((phys_w, phys_h)),
+                )])
+            });
+        } else {
+            let opaque = vec![Rectangle::from_size(Size::from((phys_w, phys_h)))];
+            self.buffer = Some(MemoryRenderBuffer::from_slice(
+                &pixmap.data,
+                Fourcc::Argb8888,
+                (phys_w, phys_h),
+                1,
+                Transform::Normal,
+                Some(opaque),
+            ));
+        }
         self.buffer_size = (phys_w, phys_h);
         self.hits = hits;
     }

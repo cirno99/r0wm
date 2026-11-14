@@ -211,14 +211,22 @@ impl Pixmap {
     }
 
     pub fn new(width: i32, height: i32, bg: [u8; 3]) -> Self {
-        let mut data = Vec::with_capacity((width * height * 4) as usize);
-        for _ in 0..width * height {
-            data.extend_from_slice(&[bg[2], bg[1], bg[0], 0xff]);
-        }
-        Self {
+        // 负数尺寸按 0 处理，避免 `as usize` 变成天文数字。
+        let len = width.max(0) as usize * height.max(0) as usize * 4;
+        let mut pixmap = Self {
             width,
             height,
-            data,
+            data: vec![0; len],
+        };
+        pixmap.clear(bg);
+        pixmap
+    }
+
+    /// 用底色铺满整张画布；复用的位图每次重建前先清屏。
+    pub fn clear(&mut self, bg: [u8; 3]) {
+        let pixel = [bg[2], bg[1], bg[0], 0xff];
+        for px in self.data.chunks_exact_mut(4) {
+            px.copy_from_slice(&pixel);
         }
     }
 
