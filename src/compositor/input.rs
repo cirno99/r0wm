@@ -63,6 +63,11 @@ impl State {
     }
 
     fn on_keyboard<I: InputBackend>(&mut self, event: impl KeyboardKeyEvent<I>) {
+        // 物理键必须按配置 keymap 解释。虚拟键盘（wtype / 输入法）可能把 seat 的
+        // keymap 换成了它自己的极简 keymap，那样 Super 等键会变成 NoSymbol，
+        // `Mod+...` 绑定全部失效；这里先换回来再取 keysym。
+        self.restore_configured_keymap();
+
         let serial = SERIAL_COUNTER.next_serial();
         let time = Event::time(&event);
         let keycode = event.key_code();

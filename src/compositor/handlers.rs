@@ -596,29 +596,28 @@ impl InputMethodHandler for State {
 /// Smithay 已经把 enter/leave 跟键盘焦点绑在一起。
 impl TextInputActivation for State {}
 
-/// 虚拟键盘（输入法兜底）：按键只转发给当前焦点客户端，不经过合成器的键绑定，
+/// 虚拟键盘（输入法兜底 / wtype 等）：按键只转发给当前焦点客户端，不经过合成器的键绑定，
 /// 否则 fcitx 注入的 `Ctrl+Q` 会误触 r0wm 的动作。
+///
+/// keymap 只在**这台**虚拟键盘自己发事件期间临时生效，物理键一按下就换回配置
+/// keymap（见 [`State::activate_virtual_keyboard_keymap`]）：wtype 每次注入都会
+/// 上传一份只含所需键的极简 keymap，永久装上会让物理键盘的 Super 变成 NoSymbol，
+/// 所有 `Mod+...` 绑定静默失效。
 impl VirtualKeyboardHandler for State {
     fn process_virtual_keyboard_event(&mut self, event: InputEvent<VirtualKeyboardBackend>) {
         match event {
-            InputEvent::DeviceAdded { device }
-            | InputEvent::Special(VirtualKeyboardSpecialEvent::KeymapChanged { device }) => {
-                let Some(keymap) = device.keymap() else {
-                    return;
-                };
-                if let Some(keyboard) = self.seat.get_keyboard()
-                    && let Err(err) = keyboard.set_keymap_from_keymap_file(self, keymap)
-                {
-                    tracing::warn!("虚拟键盘 keymap 应用失败：{err:?}");
-                }
-            }
+            // 设备加入与 keymap 变更都先不换 keymap：等这台设备真正发键或改修饰键
+            // 时再启用，避免仅凭一次上传就改变 seat 的键盘布局。
+            InputEvent::DeviceAdded { .. }
+            | InputEvent::Special(VirtualKeyboardSpecialEvent::KeymapChanged { .. }) => {}
             InputEvent::Special(VirtualKeyboardSpecialEvent::Modifiers {
+                device,
                 mods_depressed,
                 mods_latched,
                 mods_locked,
                 group,
-                ..
             }) => {
+                self.activate_virtual_keyboard_keymap(&device);
                 if let Some(keyboard) = self.seat.get_keyboard() {
                     keyboard.with_xkb_state(self, |mut context| {
                         context.set_modifier_mask(mods_depressed, mods_latched, mods_locked, group)
@@ -626,6 +625,9 @@ impl VirtualKeyboardHandler for State {
                 }
             }
             InputEvent::Keyboard { event } => {
+                // 键码属于这台设备自己的 keymap，先换上去再分发。
+                self.activate_virtual_keyboard_keymap(&event.device());
+
                 let serial = smithay::utils::SERIAL_COUNTER.next_serial();
                 let keycode = event.key_code();
                 let key_state = event.state();
@@ -659,6 +661,17 @@ impl VirtualKeyboardHandler for State {
                         time,
                         |_, _, _| FilterResult::Forward,
                     );
+                }
+            }
+            InputEvent::DeviceRemoved { device } => {
+                // 当前生效的 keymap 就来自这台设备：换回配置 keymap，否则它的
+                // 极简 keymap 会一直留在 seat 上（快捷键失效就是这么来的）。
+                let active = self
+                    .virtual_keyboard_keymap
+                    .as_ref()
+                    .is_some_and(|active| active.source == device.source());
+                if active {
+                    self.restore_configured_keymap();
                 }
             }
             _ => {}
