@@ -375,15 +375,15 @@ impl Bar {
             return Vec::new();
         };
         let (phys_w, phys_h) = self.buffer_size;
+        // 自定义元素传给 `render_frame` 时用的是**输出本地**物理坐标；
+        // `output_geo.loc` 是全局逻辑坐标，不能再加回来，否则副屏（x != 0）
+        // 的 bar 会被画到帧缓冲之外，表现为整条 bar 透明。
         let bar_y = if self.at_top {
-            output_geo.loc.y
+            0
         } else {
-            output_geo.loc.y + output_geo.size.h - self.height
+            output_geo.size.h - self.height
         };
-        let location = Point::<f64, Physical>::from((
-            output_geo.loc.x as f64 * view.scale,
-            bar_y as f64 * view.scale,
-        ));
+        let location = Point::<f64, Physical>::from((0.0, bar_y as f64 * view.scale));
         // 位图按物理像素光栅化，`scale` 固定 1；显式给 src 覆盖整张位图，
         // 逻辑尺寸另算，这样分数缩放下也不会采样错位。
         let src = Rectangle::<f64, Logical>::from_size(Size::from((phys_w as f64, phys_h as f64)));
