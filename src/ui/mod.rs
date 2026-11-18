@@ -18,7 +18,6 @@ pub mod cursor;
 pub mod icon;
 pub mod paint;
 pub mod status;
-pub mod title;
 pub mod tray;
 
 use smithay::{
@@ -27,9 +26,9 @@ use smithay::{
 };
 
 render_elements! {
-    /// 叠在窗口之上的合成器自绘元素（bar、标题条与光标）。
+    /// 叠在窗口之上的合成器自绘元素（bar 与光标）。
     pub OverlayElement<R> where R: ImportAll + ImportMem;
     Cursor=cursor::CursorRenderElement<R>,
-    /// bar 与标题条都是同一种内存位图元素。
+    /// bar 是内存位图元素。
     Bar=MemoryRenderBufferRenderElement<R>,
 }

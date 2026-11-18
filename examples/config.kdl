@@ -54,17 +54,9 @@ general {
         height 1.1
         font-size 12
         // font-family "Maple Mono NF"
-        window-title false
+        // 焦点窗口标题固定画在 bar 正中间。
         // stdout 的每一行都会刷新右侧状态文本（类似 scroll 的 status_command）。
         // status-command "while :; do date '+%H:%M'; sleep 5; done"
-    }
-
-    titlebar {
-        enabled true
-        padding 6
-        center true
-        close true
-        close-color "#ff5f57"
     }
 
     notifications {
@@ -125,7 +117,7 @@ binds {
     Mod+Shift+L { consume "right"; }
     Mod+Shift+C { expel; }
     Mod+S { toggle-sticky; }
-    Mod+Y { toggle-titlebar; }
+    Mod+Y { toggle-bar; }
     Mod+R { runner-toggle; }
 
     Mod+B { set-layout "bsp"; }

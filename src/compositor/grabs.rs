@@ -87,15 +87,12 @@ impl PointerGrab<State> for MoveSurfaceGrab {
         );
 
         // 记住浮动窗口的新位置，重排时不会跳回去。
-        // `floating_loc` 是标题条左上角，窗口内容是它的下一条。
-        let th = data.title_height();
         if let Some(id) = data.shell.id_of_window(&self.window)
             && let Some(entry) = data.shell.find_mut(id)
             && entry.layer == Layer::Floating
         {
-            entry.floating_loc = Some((new_location.x, new_location.y - th));
+            entry.floating_loc = Some((new_location.x, new_location.y));
         }
-        data.sync_title_placements();
     }
 
     fn relative_motion(
@@ -335,13 +332,11 @@ impl PointerGrab<State> for ResizeSurfaceGrab {
         }
 
         data.space.map_element(self.window.clone(), location, false);
-        let th = data.title_height();
         if let Some(id) = data.shell.id_of_window(&self.window)
             && let Some(entry) = data.shell.find_mut(id)
         {
-            entry.floating_loc = Some((location.x, location.y - th));
+            entry.floating_loc = Some((location.x, location.y));
         }
-        data.sync_title_placements();
     }
 
     fn relative_motion(

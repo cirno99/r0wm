@@ -22,7 +22,7 @@ use super::{
     grabs::{MoveSurfaceGrab, ResizeSurfaceGrab},
     state::State,
 };
-use crate::{action::Action, layout::TiledLayout, ui::bar::BarHit, ui::title::TitleHit};
+use crate::{action::Action, layout::TiledLayout, ui::bar::BarHit};
 
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
@@ -192,8 +192,6 @@ impl State {
             self.tray_popup_motion(position);
             return;
         }
-        // 标题条的关闭按钮只在悬停时出现；下一帧重画时生效。
-        self.set_title_hover(position);
 
         let Some(pointer) = self.seat.get_pointer() else {
             return;
@@ -238,7 +236,6 @@ impl State {
         if self.layer_keyboard_focus.is_some()
             || self.pointer_over_layer(position)
             || self.bar_contains(position)
-            || self.title_hit(position).is_some()
         {
             return false;
         }
@@ -269,7 +266,6 @@ impl State {
         }
         self.pointer_location = position;
         self.request_redraw();
-        self.set_title_hover(position);
         let serial = SERIAL_COUNTER.next_serial();
         let under = self.surface_under(position);
         pointer.motion(
@@ -343,11 +339,6 @@ impl State {
                 return;
             }
             if self.bar_contains(self.pointer_location) {
-                return;
-            }
-            // 标题条是合成器自绘的叠层：点在它上而不往下传（基线 `titleclick`）。
-            if let Some(hit) = self.title_hit(self.pointer_location) {
-                self.title_click(hit, button, serial);
                 return;
             }
         }
@@ -466,58 +457,6 @@ impl State {
         pointer.frame(self);
     }
 
-    /// 标题条点击：无修饰左键在关闭按钮上就关窗口，其余左键开始拖动
-    /// （基线 `titleclick` → `client_send_close` / `titlegrab`）。
-    fn title_click(&mut self, hit: TitleHit, button: u32, serial: smithay::utils::Serial) {
-        if button != BTN_LEFT {
-            return;
-        }
-        let mods = self.keyboard_modifiers;
-        let no_mods = !mods.logo && !mods.ctrl && !mods.alt && !mods.shift;
-        if hit.close && no_mods {
-            self.close_window(hit.id);
-            return;
-        }
-        if no_mods || mods.logo {
-            self.start_title_drag(hit.id, serial);
-        }
-    }
-
-    /// 点住标题条拖动：先聚焦（tab 组会把该窗口提到栈顶），再交给移动 grab。
-    fn start_title_drag(&mut self, id: crate::shell::WindowId, serial: smithay::utils::Serial) {
-        use crate::shell::Layer;
-
-        if self
-            .shell
-            .find(id)
-            .is_none_or(|entry| entry.layer == Layer::Fullscreen)
-        {
-            return;
-        }
-        self.focus_window(Some(id), serial);
-
-        let Some(window) = self.shell.window(id).cloned() else {
-            return;
-        };
-        let Some(pointer) = self.seat.get_pointer() else {
-            return;
-        };
-        let Some(start_data) = pointer.grab_start_data() else {
-            return;
-        };
-        let Some(initial_window_location) = self.space.element_location(&window) else {
-            return;
-        };
-        let threshold = self.config.general.move_threshold;
-        let grab = MoveSurfaceGrab {
-            start_data,
-            window,
-            initial_window_location,
-            threshold,
-        };
-        pointer.set_grab(self, grab, serial, Focus::Clear);
-    }
-
     /// bar 点击（基线默认鼠标绑定）：tag 上左键 `view`、右键 `toggle_view`、
     /// `super`+左键 `transfer_to`、`super`+右键 `toggle_tag`；布局名循环切换；
     /// 状态文本按左/右/中键触发 `^sN!命令^` 的点击区。
@@ -616,16 +555,6 @@ impl State {
                 }
                 return;
             }
-        }
-
-        // 指针在标题条上：基线 `ClkWinTitle` 的滚轮绑定是 `focusstack ±1`。
-        if vertical != 0.0 && self.title_hit(self.pointer_location).is_some() {
-            self.execute(if vertical < 0.0 {
-                Action::FocusPrev
-            } else {
-                Action::FocusNext
-            });
-            return;
         }
 
         let mut frame = AxisFrame::new(event.time()).source(source);

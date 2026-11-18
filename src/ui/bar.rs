@@ -167,11 +167,11 @@ pub enum BarHit {
     Tray(usize),
 }
 
-/// 自绘 bar。每个合成器一份（当前只有一个输出）。
+/// 自绘 bar；每个输出一份。
 pub struct Bar {
     enabled: bool,
     at_top: bool,
-    /// 逻辑高度；禁用时为 0。
+    /// 配置的逻辑高度；`enabled` 为 false 时 [`Bar::height`] 返回 0。
     height: i32,
 
     painter: Painter,
@@ -228,7 +228,7 @@ impl Bar {
         Self {
             enabled: general.bar_enabled,
             at_top: general.bar_position == BarPosition::Top,
-            height: if general.bar_enabled { height } else { 0 },
+            height,
             painter: Painter::new(
                 font_size,
                 line_height,
@@ -279,7 +279,7 @@ impl Bar {
         let (font_size, line_height, height) = Self::metrics(general);
         self.enabled = general.bar_enabled;
         self.at_top = general.bar_position == BarPosition::Top;
-        self.height = if general.bar_enabled { height } else { 0 };
+        self.height = height;
         self.painter = Painter::new(
             font_size,
             line_height,
@@ -303,9 +303,9 @@ impl Bar {
         self.view = None;
     }
 
-    /// 占用工作区的逻辑高度；禁用时为 0。
+    /// 占用工作区的逻辑高度；隐藏时为 0。
     pub fn height(&self) -> i32 {
-        self.height
+        if self.enabled { self.height } else { 0 }
     }
 
     /// 是否贴在输出顶部。
@@ -315,6 +315,11 @@ impl Bar {
 
     pub fn enabled(&self) -> bool {
         self.enabled
+    }
+
+    /// 切换显示状态；高度不变，工作区由调用方重算。
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
     }
 
     /// 命中测试；`pos` 是相对 bar 左上角的逻辑坐标。
@@ -363,6 +368,9 @@ impl Bar {
         R: ImportAll + ImportMem,
         R::TextureId: Clone + Send + 'static,
     {
+        if !self.enabled || self.height <= 0 {
+            return Vec::new();
+        }
         let (Some(buffer), Some(view)) = (self.buffer.as_ref(), self.view.as_ref()) else {
             return Vec::new();
         };
@@ -548,18 +556,16 @@ impl Bar {
             );
         } else if !view.title.is_empty() && right > x + pad {
             let title_w = self.text_width(&view.title);
-            let avail = right - (x + pad);
-            let title_x = if title_w <= avail {
-                x + pad + (avail - title_w) / 2
-            } else {
-                x + pad
-            };
+            let left = x + pad;
+            // 标题以整条 bar 的物理中心对齐；被左右区压住时贴边裁切。
+            let centered = (phys_w - title_w) / 2;
+            let title_x = centered.clamp(left, (right - title_w).max(left));
             self.draw_text(
                 &mut pixmap,
                 &view.title,
                 title_x,
                 y_off,
-                (x + pad, right),
+                (left, right),
                 [FG[0], FG[1], FG[2], 0xff],
             );
         }

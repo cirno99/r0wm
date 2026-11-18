@@ -19,11 +19,11 @@ winit 嵌套后端保持可用；M2 收尾补上了浮动窗口的交互缩放�
 `toggle_tag` / `view_prev` / 多 tag 归属。M4 起步补上了 **linux-dmabuf**、
 **光标主题渲染**、**layer-shell 独占/按需键盘焦点**、**分数缩放（fractional-scale-v1）**、
 **popup grab**（显式 grab + 点外关闭，含 layer 上的 popup 约束）与 IPC 的 `output` 事件
-（渲染器已搬进 `State`，后续渲染类功能都走这条路）。M4 还接上了 **自绘 bar** 与
-**每窗口标题条**：tags、布局名、状态文本（状态行沿用基线，从合成器
-stdin 读，支持 `^c#/^b#/^sN!命令^` 转义与可点击区），bar 高度从工作区里扣除，点击
-tag/布局名直接走动作表；每个窗口标题条从内容上方占一条，tab 组的标题并排平分成
-可点击的 tab，悬停出现关闭按钮，点标题可拖动窗口，滚轮切焦点；另新增 **sticky
+（渲染器已搬进 `State`，后续渲染类功能都走这条路）。M4 还接上了 **自绘 bar**：
+tags、布局名、焦点窗口标题、状态文本（状态行沿用基线，从合成器
+stdin 读，支持 `^c#/^b#/^sN!命令^` 转义与可点击区），
+每块输出各有一条 bar 并从工作区里扣除高度，点击
+标签/布局名直接走动作表；标题固定居中显示在 bar，窗口本身不再画标题条；另新增 **sticky
 浮动窗口**（置顶且在所有 tag 可见）。M4 续作接上了 **通知**：r0wm 自己实现
 `org.freedesktop.Notifications`（GetCapabilities / Notify / CloseNotification /
 GetServerInformation，以及 NotificationClosed、ActionInvoked、ActivationToken 信号），
@@ -36,10 +36,10 @@ tag、算式、文件各一个模式前缀，带模糊匹配、历史与使用�
 左键 `Activate`、右键拉取 dbusmenu 在光标处弹出菜单（子菜单、勾选项、隐藏/禁用过滤
 都照基线），没有图标时用 `Id` 的首字母占位。M1 的最后一块也补上了：**udev 真机后端**
 （libseat 会话 + DRM/KMS 直出 + libinput 输入，`--backend udev` 或 `--features udev`），
-与 winit 后端共用同一份 `State`、同一套 bar/标题条/光标叠加层。最新一轮补齐了
+与 winit 后端共用同一份 `State`、同一套 bar/光标叠加层。最新一轮补齐了
 **中文输入法**（text-input-v3 + input-method-v2，fcitx5/ibus 可直接连接）、
-**多输出**（每个输出独立 tagset、工作区与标题条；bar 只在 `primary` 输出上显示，
-副屏窗口占满整屏）、指针可跨屏移动、
+**多输出**（每个输出独立 tagset、工作区与 bar；每块屏都预留 bar 高度，
+通知/runner 只在焦点屏的 bar 上显示）、指针可跨屏移动、
 **niri 风格 KDL 配置**（`input` / `output` / `layout` / `general` / `binds`），
 以及 udev 空帧也发送 frame callback 的渲染修复。进度见
 [`docs/parity.md`](docs/parity.md)。
@@ -153,7 +153,6 @@ general {
         enabled true; position "top"; font-size 12;
         // status-command "~/.local/bin/scroll-status"
     }
-    titlebar { enabled true; padding 6; }
 }
 
 binds {
@@ -185,22 +184,22 @@ r0wm 会打印自己创建的 `WAYLAND_DISPLAY`，并把子进程连到它上面
 `super+Tab` 按最近使用顺序切焦点、`super+b` / `super+q` 切到 bsp / scroll 布局、
 `super+v` 平铺/浮动互转、`super+f` 进/出全屏（全屏时 bar 自动隐藏）、
 `super+s` 浮动窗口置顶（sticky：所有 tag 可见且永远在最上）、
-`super+1` 只看 tag 1、**`super+左键` 在窗口任意位置拖动**（平铺窗口拖到别的格子
+`super+shift+b` 显示/隐藏 bar、`super+1` 只看 tag 1、**`super+左键` 在窗口任意位置拖动**（平铺窗口拖到别的格子
 会交换位置，浮动窗口自由移动）、**`super+右键` / `super+中键` 从指针最近的角缩放**
 （平铺窗口保持原布局：bsp 改分割比例，scroll 改列宽）、
 scroll 布局下把多个窗口放进同一列：`super+shift+h` / `super+shift+l` 把焦点窗口
-并入左/右相邻列，`super+shift+c` 再把 tab 拆成新列；`super+shift+t`
-显示/隐藏窗口标题条、`super+shift+e` 重载配置、`super+shift+p` 关闭显示器（DPMS off，任意按键或
+并入左/右相邻列，`super+shift+c` 再把 tab 拆成新列；`super+shift+e` 重载配置、
+`super+shift+p` 关闭显示器（DPMS off，任意按键或
 指针活动自动点亮）、`super+shift+q` 退出；通知用
 `super+n` 翻正文、`super+shift+n` 打开（触发 `default` 动作）、`super+ctrl+n` /
 `super+alt+n` 在历史里前后走、`super+ctrl+shift+n` 全部关掉、`super+a` 展开动作选择器。
 配置里写了 `binds` 就完全替换默认表；`tab_next`/`tab_prev`、`transfer_to`、
 `toggle_tag`、`view_prev`、`shift_view`、`focus_output`、`move_output`、`toggle_sticky`、
-`toggle_titlebar`、`close`（别名 `kill`，请求关闭焦点窗口）、`notify_open`、
+`toggle_bar`（旧名 `toggle_titlebar` 作为兼容别名，同样切换 bar）、
+`close`（别名 `kill`，请求关闭焦点窗口）、`notify_open`、
 `notify_dismiss`、`power_off_monitors` / `power_on_monitors` 等动作可在配置里自行绑定。
 
-窗口标题条：无修饰左键点关闭按钮（悬停时出现在右端）关窗口，点标题其余位置拖动
-窗口；tab 组里每个 tab 各占一条，点一下就切过去；标题上滚轮按最近使用顺序切焦点。
+窗口标题固定显示在 bar 正中间；窗口本身不再画标题条。
 
 通知区（有通知时占据 bar 中间）：左键打开/触发默认动作，右键关掉；纵向滚轮在历史里
 前后走，横向滚轮滚动长正文；`[r]` 提示左键展开动作选择器（左右/Tab 选择、回车执行、

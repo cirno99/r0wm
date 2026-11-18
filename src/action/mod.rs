@@ -48,8 +48,8 @@ pub enum Action {
     Expel,
     /// 浮动窗口置顶并使其在所有 tag 可见（sticky）。
     ToggleSticky,
-    /// 显示/隐藏每窗口标题条（基线 `toggletitlebar`）。
-    ToggleTitlebar,
+    /// 显示/隐藏所有输出上的 bar。
+    ToggleBar,
     /// 打开通知（`default` 动作；浏览历史时回到实时通知）。
     NotifyOpen,
     /// 关掉当前通知；历史视图里删掉这一条。
@@ -134,7 +134,7 @@ impl Action {
             "toggle_floating" => Self::ToggleFloating,
             "toggle_fullscreen" | "fullscreen" => Self::ToggleFullscreen,
             "toggle_sticky" | "sticky" => Self::ToggleSticky,
-            "toggle_titlebar" | "toggletitlebar" => Self::ToggleTitlebar,
+            "toggle_bar" | "togglebar" | "toggle_titlebar" | "toggletitlebar" => Self::ToggleBar,
             "notify_open" | "notifyopen" => Self::NotifyOpen,
             "notify_dismiss" | "notifydismiss" => Self::NotifyDismiss,
             "notify_dismiss_all" | "notifydismissall" => Self::NotifyDismissAll,
@@ -289,14 +289,20 @@ mod tests {
     }
 
     #[test]
-    fn titlebar_toggle_accepts_both_names() {
+    fn bar_toggle_accepts_aliases() {
+        assert_eq!(
+            Action::parse("toggle_bar", None).unwrap(),
+            Action::ToggleBar
+        );
+        assert_eq!(Action::parse("togglebar", None).unwrap(), Action::ToggleBar);
+        // 旧配置里的标题条快捷键现在切换整条 bar。
         assert_eq!(
             Action::parse("toggle_titlebar", None).unwrap(),
-            Action::ToggleTitlebar
+            Action::ToggleBar
         );
         assert_eq!(
             Action::parse("toggletitlebar", None).unwrap(),
-            Action::ToggleTitlebar
+            Action::ToggleBar
         );
     }
 

@@ -10,7 +10,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -36,10 +36,7 @@ use smithay::{
     },
     render_elements,
     utils::{Buffer, IsAlive, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
-    wayland::{
-        Dispatch2, GlobalDispatch2,
-        shm::with_buffer_contents_mut,
-    },
+    wayland::{Dispatch2, GlobalDispatch2, shm::with_buffer_contents_mut},
 };
 
 use crate::{
@@ -218,7 +215,9 @@ fn buffer_region(
         Point::from((region.loc.x, region.loc.y)),
         Size::from((region.size.w, region.size.h)),
     );
-    region.intersection(buffer).filter(|region| !region.is_empty())
+    region
+        .intersection(buffer)
+        .filter(|region| !region.is_empty())
 }
 
 impl Dispatch2<ZwlrScreencopyFrameV1, State> for FrameData {
@@ -394,39 +393,35 @@ fn render_with_renderer(
     let transform = output.current_transform();
     let scale = Scale::from(output.current_scale().fractional_scale());
 
-    // bar 的 tag/标题与标题条可能刚变；截图前先刷新一次位图。
+    // bar 的 tag/标题可能刚变；截图前先刷新一次位图。
     state.update_bar(output);
-    state.update_titles(output);
 
     if matches!(&state.cursor_status, CursorImageStatus::Surface(surface) if !surface.alive()) {
         let status = CursorImageStatus::default_named();
-        state
-            .pointer_element
-            .set_status(status.clone(), output.current_scale().integer_scale().max(1) as u32);
+        state.pointer_element.set_status(
+            status.clone(),
+            output.current_scale().integer_scale().max(1) as u32,
+        );
         state.cursor_status = status;
     }
 
     // 光标是逻辑坐标；换算到这块输出自己的物理坐标。
     let cursor_pos = state.space.output_geometry(output).and_then(|geometry| {
-        geometry
-            .to_f64()
-            .contains(state.pointer_location)
-            .then(|| {
-                (state.pointer_location
-                    - geometry.loc.to_f64()
-                    - state.pointer_element.hotspot().to_f64())
-                .to_physical(scale)
-                .to_i32_round()
-            })
+        geometry.to_f64().contains(state.pointer_location).then(|| {
+            (state.pointer_location
+                - geometry.loc.to_f64()
+                - state.pointer_element.hotspot().to_f64())
+            .to_physical(scale)
+            .to_i32_round()
+        })
     });
 
     // 前到后：光标、托盘菜单、bar、标题条；窗口由 `render_output` 追加。
     let mut elements: Vec<CaptureElement> = Vec::new();
     if overlay_cursor && let Some(cursor_pos) = cursor_pos {
-        let cursor_elements: Vec<CursorRenderElement<GlesRenderer>> =
-            state
-                .pointer_element
-                .render_elements(renderer, cursor_pos, scale, 1.0);
+        let cursor_elements: Vec<CursorRenderElement<GlesRenderer>> = state
+            .pointer_element
+            .render_elements(renderer, cursor_pos, scale, 1.0);
         elements.extend(
             cursor_elements
                 .into_iter()
@@ -450,19 +445,15 @@ fn render_with_renderer(
                 .map(|element| CaptureElement::Overlay(OverlayElement::Bar(element))),
         );
     }
-    if let Some(titles) = state.titles_for(output) {
-        elements.extend(
-            titles
-                .elements(renderer)
-                .into_iter()
-                .map(|element| CaptureElement::Overlay(OverlayElement::Bar(element))),
-        );
-    }
-
-    let mut texture: GlesTexture =
-        Offscreen::<GlesTexture>::create_buffer(renderer, Fourcc::Argb8888, Size::from((output_size.w, output_size.h)))
-            .context("创建截图离屏纹理失败")?;
-    let mut target = renderer.bind(&mut texture).context("绑定截图离屏目标失败")?;
+    let mut texture: GlesTexture = Offscreen::<GlesTexture>::create_buffer(
+        renderer,
+        Fourcc::Argb8888,
+        Size::from((output_size.w, output_size.h)),
+    )
+    .context("创建截图离屏纹理失败")?;
+    let mut target = renderer
+        .bind(&mut texture)
+        .context("绑定截图离屏目标失败")?;
     let mut tracker = OutputDamageTracker::new(output_size, scale, transform);
     // 与屏幕渲染用同一套归属过滤：跨在输出边界上的列不会被截进邻屏。
     let render_space = state.render_space_for_output(output);

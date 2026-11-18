@@ -15,7 +15,7 @@ use smithay::{
     desktop::{PopupManager, Space, Window},
     input::{
         Seat, SeatState,
-        keyboard::{KeymapFile, KeyboardSource, Keysym, Layout, ModifiersState, XkbConfig},
+        keyboard::{KeyboardSource, KeymapFile, Keysym, Layout, ModifiersState, XkbConfig},
         pointer::CursorImageStatus,
     },
     output::Output,
@@ -27,7 +27,7 @@ use smithay::{
             protocol::wl_surface::WlSurface,
         },
     },
-    utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size, Transform},
+    utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Transform},
     wayland::{
         compositor::{CompositorClientState, CompositorState, with_states},
         dmabuf::{DmabufGlobal, DmabufState},
@@ -73,7 +73,6 @@ use crate::ui::{
     cursor::PointerElement,
     icon::Icon,
     paint::Fonts,
-    title::{TitleHit, TitlePlacement, TitleView, Titles},
     tray::TrayPopup,
 };
 
@@ -142,8 +141,6 @@ pub struct State {
     pub outputs: Vec<Output>,
     /// 每个输出自己的 bar；工作区由它预留。
     pub bars: HashMap<String, Bar>,
-    /// 每个输出自己的标题条；工作区里的窗口由它扣出一条。
-    pub title_bars: HashMap<String, Titles>,
     /// 每个输出扣掉 bar / layer 独占区后的工作区（逻辑坐标）。
     pub work_areas: HashMap<String, Rect>,
     /// bar 右侧的状态文本（基线从 stdin 读，见 `init_status_reader`）。
@@ -446,7 +443,6 @@ impl State {
             output: None,
             outputs: Vec::new(),
             bars: HashMap::new(),
-            title_bars: HashMap::new(),
             work_areas: HashMap::new(),
             status_text: String::new(),
             notify,
@@ -583,10 +579,6 @@ impl State {
             name.clone(),
             Bar::new(&self.config.general, self.fonts.clone()),
         );
-        self.title_bars.insert(
-            name.clone(),
-            Titles::new(&self.config.general, self.fonts.clone()),
-        );
         if self.output.is_none() {
             self.output = Some(output);
         }
@@ -610,7 +602,6 @@ impl State {
         let name = output.name();
         self.outputs.retain(|candidate| candidate != output);
         self.bars.remove(&name);
-        self.title_bars.remove(&name);
         self.work_areas.remove(&name);
         self.shell.remove_output(&name);
         self.space.unmap_output(output);
@@ -682,18 +673,15 @@ impl State {
                 width: geo.size.w,
                 height: geo.size.h,
             };
-            // 只有主输出的 bar 会占工作区；副屏整屏给窗口用。
-            let bar = if self.is_primary_output(&name) {
-                self.bars
-                    .get(&name)
-                    .map(|bar| BarSpace {
-                        height: bar.height(),
-                        at_top: bar.at_top(),
-                    })
-                    .unwrap_or_default()
-            } else {
-                BarSpace::default()
-            };
+            // 每块输出的 bar 都占工作区；副屏不再整屏给窗口。
+            let bar = self
+                .bars
+                .get(&name)
+                .map(|bar| BarSpace {
+                    height: bar.height(),
+                    at_top: bar.at_top(),
+                })
+                .unwrap_or_default();
             let mut work = work_area(output_rect, bar);
             {
                 let mut map = smithay::desktop::layer_map_for_output(&output);
@@ -730,11 +718,6 @@ impl State {
         self.bars.get(&output.name())
     }
 
-    /// 指定输出的标题条。
-    pub fn titles_for(&self, output: &Output) -> Option<&Titles> {
-        self.title_bars.get(&output.name())
-    }
-
     /// 当前焦点输出的 bar；没有输出时 `None`。
     pub fn focused_bar(&self) -> Option<&Bar> {
         self.output
@@ -749,7 +732,7 @@ impl State {
     }
 
     /// 当前焦点输出的 bar 高度；通知/菜单排版用。
-    /// 输出没有 bar（副屏）或 bar 被全屏隐藏时按 0 处理。
+    /// bar 被全屏或手动隐藏时按 0 处理。
     pub fn bar_height(&self) -> i32 {
         let name = self.focused_output_name();
         if !self.bar_visible(&name) {
@@ -881,7 +864,7 @@ impl State {
             return;
         };
         let name = output.name();
-        // 副屏 / 全屏时不画 bar：不必排版，也不必留位图。
+        // 全屏 / 手动隐藏时不画 bar：不必排版，也不必留位图。
         if !self.bar_visible(&name) {
             return;
         }
@@ -907,26 +890,33 @@ impl State {
             .layout_of(&name, self.shell.focused_tag(&name))
             .name()
             .to_string();
-        // 基线 `barwintitle` 默认关：焦点标题画在窗口自己的标题条上。
-        let title = if self.config.general.bar_window_title {
-            self.shell
-                .focus()
-                .and_then(|id| self.shell.find(id))
-                .filter(|entry| entry.output == name)
-                .map(|entry| {
-                    entry
-                        .title
-                        .clone()
-                        .or_else(|| entry.app_id.clone())
-                        .unwrap_or_default()
-                })
-                .unwrap_or_default()
-        } else {
-            String::new()
-        };
+        // 标题始终画在 bar 正中间；每窗口标题条已经移除。
+        // 多输出时取该输出上最近使用且可见的窗口。
+        let title = self
+            .shell
+            .focus_order()
+            .into_iter()
+            .find_map(|id| {
+                let entry = self.shell.find(id)?;
+                (entry.output == name && tag_visible(entry.tags, entry.sticky, visible)).then(
+                    || {
+                        entry
+                            .title
+                            .clone()
+                            .or_else(|| entry.app_id.clone())
+                            .unwrap_or_default()
+                    },
+                )
+            })
+            .unwrap_or_default();
 
-        let notify = self.notify_bar_view();
-        let runner = self.runner_view();
+        // 通知与命令提示只画在焦点输出的 bar 上，避免多屏重复。
+        let focused = self
+            .output
+            .as_ref()
+            .is_some_and(|output| output.name() == name);
+        let notify = focused.then(|| self.notify_bar_view()).flatten();
+        let runner = focused.then(|| self.runner_view()).flatten();
 
         let view = BarView {
             width: logical.w,
@@ -1252,16 +1242,10 @@ impl State {
     }
 
     /// 输出就绪时立刻重画 bar（没有输出时下一帧会自然刷新）。
-    ///
-    /// 只有主输出有 bar，所以无论键盘焦点在哪块屏，都刷新主输出的那一条。
-    fn refresh_bar(&mut self) {
-        if let Some(output) = self
-            .outputs
-            .iter()
-            .find(|output| self.is_primary_output(&output.name()))
-            .cloned()
-        {
-            self.update_bar(&output);
+    pub(crate) fn refresh_bar(&mut self) {
+        let outputs = self.outputs.clone();
+        for output in &outputs {
+            self.update_bar(output);
         }
         self.request_redraw();
     }
@@ -1632,165 +1616,6 @@ impl State {
         Some(token.as_str().to_string())
     }
 
-    /// 用当前窗口状态刷新标题条；只在内容变化时重画位图。
-    pub fn update_titles(&mut self, output: &Output) {
-        let name = output.name();
-        if !self
-            .title_bars
-            .get(&name)
-            .is_some_and(|titles| titles.is_enabled())
-        {
-            return;
-        }
-        // 位置变化点（重排、拖拽、跨输出）都已自行同步；这里只补上唯一
-        // 不经过 arrange/grab 的路径：客户端自己提交了新的浮动窗口尺寸。
-        let visible = self.shell.visible_tags(&name);
-        if self.title_placements_outdated(&name, visible) {
-            self.sync_title_placements();
-        }
-        let scale = output.current_scale().fractional_scale();
-        let focused = self.shell.focus();
-        let (hovered, placements) = match self.title_bars.get(&name) {
-            Some(titles) => (titles.hovered(), titles.placements().to_vec()),
-            None => return,
-        };
-        let mut views = Vec::with_capacity(placements.len());
-        for slot in placements {
-            let Some(entry) = self.shell.find(slot.id) else {
-                continue;
-            };
-            let title = entry
-                .title
-                .clone()
-                .or_else(|| entry.app_id.clone())
-                .unwrap_or_default();
-            views.push((
-                slot.id,
-                TitleView {
-                    width: slot.rect.size.w,
-                    scale,
-                    title,
-                    selected: focused == Some(slot.id),
-                    floating: entry.layer == Layer::Floating,
-                    tab: slot.tab,
-                    first_tab: slot.first_tab,
-                    hover: hovered == Some(slot.id),
-                },
-            ));
-        }
-        if let Some(titles) = self.title_bars.get_mut(&name) {
-            for (id, view) in views {
-                titles.update(id, view);
-            }
-        }
-    }
-
-    /// 指针下的标题条命中（关闭按钮单独标记）。
-    pub fn title_hit(&self, pos: Point<f64, Logical>) -> Option<TitleHit> {
-        self.title_bars.values().find_map(|titles| titles.hit(pos))
-    }
-
-    /// 计算某个输出的标题条位置：平铺窗口来自布局切片，浮动窗口自己一条。
-    fn place_titles(&mut self, output: &str, area: Rect, th: i32, visible: u32) {
-        if th <= 0 {
-            if let Some(titles) = self.title_bars.get_mut(output) {
-                titles.set_placements(Vec::new());
-            }
-            return;
-        }
-        let mut slots: Vec<TitlePlacement> = self
-            .shell
-            .title_slices(output, area)
-            .into_iter()
-            // 标题条是每个输出自己的自定义元素，只会画在本输出的画面上；
-            // 跨在边界上的切片交给帧缓冲自然裁切即可。
-            .filter(|slice| slice.rect.overlaps(area))
-            .map(|slice| TitlePlacement {
-                id: slice.id,
-                rect: Rectangle::new(
-                    Point::from((slice.rect.x, slice.rect.y)),
-                    Size::from((slice.rect.width, th)),
-                ),
-                tab: slice.tab,
-                first_tab: slice.first_tab,
-            })
-            .collect();
-        for entry in self.shell.iter() {
-            if entry.layer != Layer::Floating
-                || !tag_visible(entry.tags, entry.sticky, visible)
-                // 浮动窗口拖动跨屏后 `entry.output` 还是旧的，标题条要跟窗口走。
-                || self.owner_output(&entry.window).as_deref() != Some(output)
-            {
-                continue;
-            }
-            let Some((x, y)) = entry.floating_loc else {
-                continue;
-            };
-            let width = entry.window.geometry().size.w.max(1);
-            slots.push(TitlePlacement {
-                id: entry.id,
-                rect: Rectangle::new(Point::from((x, y)), Size::from((width, th))),
-                tab: false,
-                first_tab: true,
-            });
-        }
-        if let Some(titles) = self.title_bars.get_mut(output) {
-            titles.set_placements(slots);
-        }
-    }
-
-    /// 标题条上方当前要给窗口内容留的高度（禁用时为 0）。
-    pub fn title_height(&self) -> i32 {
-        self.title_bars
-            .values()
-            .next()
-            .map(|titles| titles.height())
-            .unwrap_or(0)
-    }
-
-    /// 悬停状态变了就重画那两条标题条（下一帧 `update_titles` 会处理）。
-    pub fn set_title_hover(&mut self, pos: Point<f64, Logical>) {
-        for titles in self.title_bars.values_mut() {
-            titles.set_hover(Some(pos));
-        }
-    }
-
-    /// 拖动/缩放浮动窗口时标题条要跟着走；只重算位置，不触发整轮重排。
-    pub fn sync_title_placements(&mut self) {
-        let th = self.title_height();
-        let names: Vec<String> = self.outputs.iter().map(|output| output.name()).collect();
-        for name in names {
-            let visible = self.shell.visible_tags(&name);
-            let area = self
-                .work_areas
-                .get(&name)
-                .copied()
-                .unwrap_or(self.work_area);
-            self.place_titles(&name, area, th, visible);
-        }
-    }
-
-    /// 标题条位置是否已经过时。
-    ///
-    /// 平铺切片随布局变化，由 `arrange` / [`State::sync_title_placements`] 维护；
-    /// 浮动窗口的位置由拖拽 grab 同步。唯一会绕过这两条路的是客户端自己提交
-    /// 了新的浮动窗口尺寸（例如交互缩放的最后一帧、应用自改大小），这里只检查
-    /// 这一条，避免每帧做全量重算。
-    fn title_placements_outdated(&self, output: &str, visible: u32) -> bool {
-        let Some(titles) = self.title_bars.get(output) else {
-            return false;
-        };
-        titles.placements().iter().any(|slot| {
-            let Some(entry) = self.shell.find(slot.id) else {
-                return false;
-            };
-            entry.layer == Layer::Floating
-                && tag_visible(entry.tags, entry.sticky, visible)
-                && self.owner_output(&entry.window).as_deref() == Some(output)
-                && slot.rect.size.w != entry.window.geometry().size.w.max(1)
-        })
-    }
-
     /// 请求客户端关闭窗口（基线 `client_send_close`）。
     pub fn close_window(&mut self, id: WindowId) {
         if let Some(window) = self.shell.window(id) {
@@ -1827,31 +1652,9 @@ impl State {
         })
     }
 
-    /// bar 是否应该显示/接收输入：只有主输出有 bar，且全屏窗口覆盖时隐藏。
+    /// bar 是否应该显示/接收输入：每块输出都有 bar，全屏窗口覆盖或手动隐藏时不显示。
     pub fn bar_visible(&self, output: &str) -> bool {
-        self.is_primary_output(output) && !self.fullscreen_active(output)
-    }
-
-    /// 主输出：显式配置了 `primary` 的输出优先，否则连接顺序里的第一个。
-    ///
-    /// 副屏不画 bar，工作区也不会为 bar 留高度。
-    pub fn is_primary_output(&self, name: &str) -> bool {
-        let mut first = None;
-        for output in &self.outputs {
-            let output_name = output.name();
-            if first.is_none() {
-                first = Some(output_name.clone());
-            }
-            if self
-                .config
-                .outputs
-                .iter()
-                .any(|rule| rule.primary && rule.name == output_name)
-            {
-                return name == output_name;
-            }
-        }
-        first.as_deref() == Some(name)
+        !self.fullscreen_active(output) && self.bars.get(output).is_some_and(|bar| bar.enabled())
     }
 
     /// 把全局坐标换算成「输出名 + bar 内逻辑坐标」；不在任何 bar 上就是 `None`。
@@ -2082,14 +1885,10 @@ impl State {
         if self.outputs.len() == 1
             && self.outputs.first() == Some(output)
             && self.space.elements().all(|window| {
-                self.space
-                    .element_geometry(window)
-                    .is_some_and(|geometry| {
-                        let center = geometry.loc.to_f64() + geometry.size.to_f64() / 2.0;
-                        self.space
-                            .output_under(center)
-                            .any(|under| under == output)
-                    })
+                self.space.element_geometry(window).is_some_and(|geometry| {
+                    let center = geometry.loc.to_f64() + geometry.size.to_f64() / 2.0;
+                    self.space.output_under(center).any(|under| under == output)
+                })
             })
         {
             return RenderSpace::Shared(&self.space);
@@ -2238,7 +2037,6 @@ impl State {
             .unwrap_or_else(|| self.focused_work_area());
         let width = size.w.min(area.width);
         let height = size.h.min(area.height);
-        let th = self.title_height();
 
         // 级联：每新开一个窗口右移 32 px，走完 5 步回到原点。
         let step = self.cascade % 5;
@@ -2246,14 +2044,13 @@ impl State {
         let shift = step * 32;
 
         let x = area.x + (area.width - width) / 2 + shift;
-        // `floating_loc` 存标题条左上角，内容在它下面一条。
-        let y = area.y + (area.height - (height + th)).max(0) / 2 + shift;
+        let y = area.y + (area.height - height).max(0) / 2 + shift;
 
-        self.space.map_element(window.clone(), (x, y + th), false);
+        self.space.map_element(window.clone(), (x, y), false);
         #[cfg(feature = "xwayland")]
         self.sync_x11_geometry(
             &window,
-            Rectangle::new((x, y + th).into(), Size::from((width, height))),
+            Rectangle::new((x, y).into(), smithay::utils::Size::from((width, height))),
         );
         if let Some(entry) = self.shell.find_mut(id) {
             entry.placed = true;
@@ -2287,10 +2084,8 @@ impl State {
 
         if layer == Layer::Tiled {
             self.shell.set_layer(id, Layer::Floating);
-            let th = self.title_height();
             if let Some(entry) = self.shell.find_mut(id) {
-                // 记标题条位置：内容原本就在标题条下面一条。
-                entry.floating_loc = Some((location.x, location.y - th));
+                entry.floating_loc = Some((location.x, location.y));
             }
             self.arrange();
         }
@@ -2395,7 +2190,6 @@ impl State {
             return;
         }
 
-        let th = self.title_height();
         // 先快照，后面要同时可变借用 space 与 shell。
         struct Entry {
             id: WindowId,
@@ -2469,9 +2263,9 @@ impl State {
                         Some(rect) if rect.overlaps(area) => {
                             let content = Rect {
                                 x: rect.x,
-                                y: rect.y + th,
+                                y: rect.y,
                                 width: rect.width.max(1),
-                                height: (rect.height - th).max(1),
+                                height: rect.height.max(1),
                             };
                             self.space.map_element(
                                 entry.window.clone(),
@@ -2490,19 +2284,17 @@ impl State {
                         _ => self.space.unmap_elem(&entry.window),
                     },
                     Layer::Floating => {
-                        // `floating_loc` 是标题条左上角；窗口内容在它下面一条。
                         let (x, y) = entry.floating_loc.unwrap_or((area.x, area.y));
                         if entry.sticky {
                             sticky.push(entry.window.clone());
                         }
-                        self.space
-                            .map_element(entry.window.clone(), (x, y + th), false);
+                        self.space.map_element(entry.window.clone(), (x, y), false);
                         #[cfg(feature = "xwayland")]
                         {
                             let size = entry.window.geometry().size;
                             self.sync_x11_geometry(
                                 &entry.window,
-                                Rectangle::new((x, y + th).into(), size),
+                                Rectangle::new((x, y).into(), size),
                             );
                         }
                     }
@@ -2542,16 +2334,6 @@ impl State {
         let focus = focused_output
             .as_deref()
             .and_then(|output| self.ensure_focus(output, visible));
-
-        // 每个输出的标题条独立摆放。
-        for output in &outputs {
-            let name = output.name();
-            let Some(area) = self.work_areas.get(&name).copied() else {
-                continue;
-            };
-            let visible = self.shell.visible_tags(&name);
-            self.place_titles(&name, area, th, visible);
-        }
 
         if let Some(id) = focus
             && self
@@ -2665,7 +2447,7 @@ impl State {
         if let Some(surface) = window.x11_surface() {
             if !surface.is_override_redirect() {
                 let location = self.space.element_location(window).unwrap_or_default();
-                let target = Rectangle::new(location, Size::from(size));
+                let target = Rectangle::new(location, smithay::utils::Size::from(size));
                 if surface.last_configure() != target {
                     if let Err(err) = surface.configure(target) {
                         tracing::warn!(id, "配置 X11 窗口失败：{err}");
@@ -2948,7 +2730,11 @@ impl State {
 
         // 第一次换上虚拟键盘 keymap 前保存状态；在多个虚拟键盘之间切换时沿用
         // 最早的那一份，也就是用户真正按出来的状态。
-        let saved = match self.virtual_keyboard_keymap.as_ref().map(|active| active.saved) {
+        let saved = match self
+            .virtual_keyboard_keymap
+            .as_ref()
+            .map(|active| active.saved)
+        {
             Some(saved) => saved,
             None => self.current_keyboard_state(),
         };

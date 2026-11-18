@@ -123,24 +123,10 @@ pub struct General {
     pub font_size: f32,
     /// bar 字体族名；留空用 fontconfig 的 monospace 别名。
     pub font_family: Option<String>,
-    /// 是否给窗口画标题条（基线 `titlebar`）。
-    pub titlebar: bool,
-    /// 标题条内边距（逻辑像素，基线 `titlepadding`）。
-    pub title_padding: i32,
-    /// 标题文字居中（基线 `titlecenter`）；false 时左对齐。
-    pub title_center: bool,
-    /// 悬停时显示关闭按钮（基线 `titleclose`）。
-    pub title_close: bool,
-    /// 关闭按钮颜色 `#RRGGBB` / `#RRGGBBAA`（基线 `titleclosecolor`）。
-    pub title_close_color: Option<String>,
-    /// bar 中间是否再显示一次焦点窗口标题（基线 `barwintitle`，默认关）。
-    pub bar_window_title: bool,
     /// 终端命令，`MOD+Enter` 用。
     pub terminal: String,
     /// 浮动窗口拖动时的吸附距离（px），0 关闭（基线 `movesnap`）。
     pub move_snap: i32,
-    /// 从标题条拖动窗口前要超过的位移（px，基线 `movethreshold`）。
-    pub move_threshold: f64,
     /// 是否接管 `org.freedesktop.Notifications` 并在 bar 上显示通知。
     pub show_notifications: bool,
     /// 通知默认停留时间（秒，基线 `notification_timeout`；客户端可覆盖）。
@@ -213,15 +199,8 @@ impl Default for General {
             bar_enabled: true,
             font_size: 12.0,
             font_family: None,
-            titlebar: true,
-            title_padding: 6,
-            title_center: true,
-            title_close: true,
-            title_close_color: None,
-            bar_window_title: false,
             terminal: "foot".into(),
             move_snap: 12,
-            move_threshold: 4.0,
             show_notifications: true,
             notification_timeout: 5,
             notification_line_width: 4,
@@ -449,13 +428,6 @@ mod tests {
                     font-family "Maple Mono NF"
                     window-title true
                 }
-                titlebar {
-                    enabled false
-                    padding 10
-                    center false
-                    close false
-                    close-color "#ff5f57"
-                }
                 notifications { enabled false; timeout 8; }
                 runner { placeholder "Go..."; fuzzy false; icons "all"; }
                 systray { enabled false; spacing 4; }
@@ -468,11 +440,6 @@ mod tests {
         assert_eq!(config.general.bar_position, BarPosition::Bottom);
         assert_eq!(config.general.font_size, 16.0);
         assert_eq!(config.general.font_family.as_deref(), Some("Maple Mono NF"));
-        assert!(config.general.bar_window_title);
-        assert!(!config.general.titlebar);
-        assert_eq!(config.general.title_padding, 10);
-        assert!(!config.general.title_center);
-        assert!(!config.general.title_close);
         assert!(!config.general.show_notifications);
         assert_eq!(config.general.notification_timeout, 8);
         assert_eq!(config.general.runner_placeholder, "Go...");

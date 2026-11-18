@@ -105,7 +105,7 @@ impl Binds {
             (&["super"], "b", "set_layout", Some("bsp")),
             (&["super", "shift"], "q", "quit", None),
             (&["super", "shift"], "e", "reload", None),
-            (&["super", "shift"], "t", "toggle_titlebar", None),
+            (&["super", "shift"], "b", "toggle_bar", None),
             // 与 niri 一致：关闭显示器；下一次输入自动点亮。
             (&["super", "shift"], "p", "power_off_monitors", None),
             (&["super"], "n", "notify_scroll", None),

@@ -116,7 +116,8 @@ fn parse_general(node: &Node, general: &mut General) -> Result<()> {
     for child in children(node) {
         match child.name().value() {
             "bar" => parse_bar(child, general),
-            "titlebar" => parse_titlebar(child, general),
+            // 每窗口标题条已移除；旧配置里的 titlebar 块直接忽略。
+            "titlebar" => {}
             "notifications" | "notify" => parse_notifications(child, general),
             "runner" => parse_runner(child, general),
             "systray" => parse_systray(child, general),
@@ -139,7 +140,6 @@ fn apply_general_field(node: &Node, general: &mut General) {
     match name.as_str() {
         "terminal" => set_string(value, &mut general.terminal),
         "move_snap" => set_i32(value, &mut general.move_snap),
-        "move_threshold" => set_f64(value, &mut general.move_threshold),
         "bar_height" => set_f32(value, &mut general.bar_height),
         "bar_position" => {
             if let Some(value) = value.and_then(as_string) {
@@ -149,12 +149,6 @@ fn apply_general_field(node: &Node, general: &mut General) {
         "bar_enabled" => set_bool(value, &mut general.bar_enabled),
         "font_size" => set_f32(value, &mut general.font_size),
         "font_family" => general.font_family = value.and_then(as_string),
-        "titlebar" => set_bool(value, &mut general.titlebar),
-        "title_padding" => set_i32(value, &mut general.title_padding),
-        "title_center" => set_bool(value, &mut general.title_center),
-        "title_close" => set_bool(value, &mut general.title_close),
-        "title_close_color" => general.title_close_color = value.and_then(as_string),
-        "bar_window_title" => set_bool(value, &mut general.bar_window_title),
         "show_notifications" => set_bool(value, &mut general.show_notifications),
         "notification_timeout" => set_u32(value, &mut general.notification_timeout),
         "notification_line_width" => set_u32(value, &mut general.notification_line_width),
@@ -215,22 +209,10 @@ fn parse_bar(node: &Node, general: &mut General) {
             }
             "font_size" => set_f32(positional(child), &mut general.font_size),
             "font_family" => general.font_family = positional(child).and_then(as_string),
-            "window_title" => set_bool(positional(child), &mut general.bar_window_title),
+            // 标题固定画在 bar 中间；旧的 bar window-title 开关忽略。
+            "window_title" => {}
             "status_command" => general.status_command = positional(child).and_then(as_string),
             other => tracing::debug!("忽略 bar 里的未知选项：{other}"),
-        }
-    }
-}
-
-fn parse_titlebar(node: &Node, general: &mut General) {
-    for child in children(node) {
-        match child.name().value().replace('-', "_").as_str() {
-            "enabled" => set_bool(positional(child), &mut general.titlebar),
-            "padding" => set_i32(positional(child), &mut general.title_padding),
-            "center" => set_bool(positional(child), &mut general.title_center),
-            "close" => set_bool(positional(child), &mut general.title_close),
-            "close_color" => general.title_close_color = positional(child).and_then(as_string),
-            other => tracing::debug!("忽略 titlebar 里的未知选项：{other}"),
         }
     }
 }
@@ -542,7 +524,7 @@ fn parse_action(node: &Node) -> Option<(String, Option<String>)> {
             "toggle_fullscreen".into()
         }
         "toggle_sticky" | "sticky" => "toggle_sticky".into(),
-        "toggle_titlebar" => "toggle_titlebar".into(),
+        "toggle_bar" | "togglebar" | "toggle_titlebar" | "toggletitlebar" => "toggle_bar".into(),
         "set_layout" => "set_layout".into(),
         "focus_next" => "focus_next".into(),
         "focus_prev" => "focus_prev".into(),
@@ -600,12 +582,6 @@ fn set_usize(value: Option<&Value>, target: &mut usize) {
 fn set_f32(value: Option<&Value>, target: &mut f32) {
     if let Some(value) = value.and_then(as_f64) {
         *target = value as f32;
-    }
-}
-
-fn set_f64(value: Option<&Value>, target: &mut f64) {
-    if let Some(value) = value.and_then(as_f64) {
-        *target = value;
     }
 }
 

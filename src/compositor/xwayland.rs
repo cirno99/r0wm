@@ -194,14 +194,6 @@ impl State {
         let app_id = Some(surface.class()).filter(|class| !class.is_empty());
         self.set_window_title(id, title);
         self.set_window_app_id(id, app_id);
-        self.update_titles_for_all();
-    }
-
-    fn update_titles_for_all(&mut self) {
-        let outputs = self.outputs.clone();
-        for output in outputs {
-            self.update_titles(&output);
-        }
     }
 
     fn focus_x11(&mut self, surface: &X11Surface) {
@@ -266,6 +258,18 @@ impl XwmHandler for State {
         );
         if let Err(err) = window.configure(rect) {
             tracing::debug!("X11 未映射窗口 configure 失败：{err}");
+        }
+    }
+
+    fn fullscreen_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        if let Some(id) = find_managed_id(self, &window) {
+            self.set_fullscreen(id, true);
+        }
+    }
+
+    fn unfullscreen_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        if let Some(id) = find_managed_id(self, &window) {
+            self.set_fullscreen(id, false);
         }
     }
 

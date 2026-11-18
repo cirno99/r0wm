@@ -711,9 +711,8 @@ fn render(state: &mut State, crtc: crtc::Handle) {
     else {
         return;
     };
-    // bar 内容（tag/焦点/标题）与标题条可能刚变；位图只在内容变化时重建。
+    // bar 内容（tag/焦点/标题）可能刚变；位图只在内容变化时重建。
     state.update_bar(&output);
-    state.update_titles(&output);
 
     let scale = Scale::from(output.current_scale().fractional_scale());
     let integer_scale = output.current_scale().integer_scale().max(1) as u32;
@@ -781,7 +780,7 @@ fn render_device(
     };
     let renderer = &mut device.renderer;
 
-    // 叠层顺序（前到后）：光标、托盘菜单、bar、标题条，最后是窗口。
+    // 叠层顺序（前到后）：光标、托盘菜单、bar，最后是窗口。
     let mut elements: Vec<UdevRenderElement> = Vec::new();
     let cursor_elements: Vec<CursorRenderElement<GlesRenderer>> = cursor_pos
         .map(|cursor_pos| {
@@ -808,14 +807,6 @@ fn render_device(
     {
         elements.extend(
             bar.elements(renderer, output_geo)
-                .into_iter()
-                .map(|element| UdevRenderElement::Overlay(OverlayElement::Bar(element))),
-        );
-    }
-    if let Some(titles) = state.titles_for(output) {
-        elements.extend(
-            titles
-                .elements(renderer)
                 .into_iter()
                 .map(|element| UdevRenderElement::Overlay(OverlayElement::Bar(element))),
         );

@@ -67,7 +67,7 @@
 窗口生命周期已含 `toplevel_destroyed`、`title_changed` / `app_id_changed`（推 IPC 事件）。
 layer-shell 已接入映射、exclusive zone → 工作区、初始 configure 与指针命中；
 `Exclusive` 键盘在映射时拿焦点、`OnDemand` 在点击时拿焦点，layer 销毁或点到别处后
-键盘还给窗口。xdg-decoration 固定协商服务端装饰，标题条由合成器自绘；xdg-activation 在 10 秒内的 token
+键盘还给窗口。xdg-decoration 固定协商服务端装饰（r0wm 自身不画窗口标题条）；xdg-activation 在 10 秒内的 token
 会切到对应 tag 并聚焦。presentation-time 在每帧提交后回 `presented`。
 popup 的显式 grab（菜单、下拉框）会同时上指针与键盘 grab：指针焦点跟到 popup 所在
 客户端，点到别处 `PopupPointerGrab` 自动 dismiss 全部 popup；客户端销毁 popup 时
@@ -93,7 +93,7 @@ fcitx5/ibus；Smithay 在键盘焦点切换时同步 text-input 的 enter/leave�
 不支持 text-input 客户端的兜底注入通道，按键直接转发给焦点客户端、不经过键绑定。
 
 多输出：`Space` 按输出映射窗口；`State::outputs` 保存连接顺序，每个输出有自己的
-`WorkspaceSet`、工作区、bar、标题条与 DRM 表面。指针按整张桌面的包围盒移动，
+`WorkspaceSet`、工作区、bar 与 DRM 表面。指针按整张桌面的包围盒移动，
 落在哪个输出就把动作目标切到哪个输出。
 
-下一批（M4）：bar（layer-shell 客户端）与 tab 标题条、udev 真机后端。
+下一批（M4）：bar（layer-shell 客户端）与 udev 真机后端。

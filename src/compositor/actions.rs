@@ -9,7 +9,7 @@ use crate::{
     action::Action,
     config::Config,
     layout::{Direction, TiledLayout},
-    shell::Layer,
+    shell::{Layer, WindowId},
 };
 
 use super::state::State;
@@ -35,7 +35,7 @@ impl State {
             Action::ToggleSticky => self.toggle_sticky(),
             Action::Consume(direction) => self.consume_column(direction),
             Action::Expel => self.expel_window(),
-            Action::ToggleTitlebar => self.toggle_titlebar(),
+            Action::ToggleBar => self.toggle_bar(),
             Action::NotifyOpen => self.notify_open(),
             Action::NotifyDismiss => self.notify_dismiss(),
             Action::NotifyDismissAll => self.notify_dismiss_all(),
@@ -149,25 +149,29 @@ impl State {
         let Some(id) = self.shell.focus() else {
             return;
         };
+        let fullscreen = self
+            .shell
+            .find(id)
+            .is_none_or(|entry| entry.layer != Layer::Fullscreen);
+        self.set_fullscreen(id, fullscreen);
+    }
+
+    /// 把窗口切到全屏层或恢复原来的层。
+    ///
+    /// 键绑定和客户端的 `xdg_toplevel.set_fullscreen` 请求共用这一条路径：
+    /// shell 层决定几何（全屏层占满输出且 bar 自动隐藏），协议状态通知客户端。
+    pub fn set_fullscreen(&mut self, id: WindowId, fullscreen: bool) {
         let Some(entry) = self.shell.find(id) else {
             return;
         };
         let layer = entry.layer;
+        if fullscreen == (layer == Layer::Fullscreen) {
+            return;
+        }
         let output = entry.output.clone();
         let restore = entry.fullscreen_restore.clone();
 
-        if layer == Layer::Fullscreen {
-            let (target, location) = restore.unwrap_or((Layer::Tiled, None));
-            if !self.shell.set_layer(id, target) {
-                return;
-            }
-            if let Some(entry) = self.shell.find_mut(id) {
-                entry.fullscreen_restore = None;
-                entry.floating_loc = location;
-                entry.configured_size = None;
-            }
-            tracing::info!(id, ?target, "退出全屏");
-        } else {
+        if fullscreen {
             let area = self
                 .outputs
                 .iter()
@@ -190,9 +194,46 @@ impl State {
                 entry.configured_size = None;
             }
             tracing::info!(id, "进入全屏");
+        } else {
+            let (target, location) = restore.unwrap_or((Layer::Tiled, None));
+            if !self.shell.set_layer(id, target) {
+                return;
+            }
+            if let Some(entry) = self.shell.find_mut(id) {
+                entry.fullscreen_restore = None;
+                entry.floating_loc = location;
+                entry.configured_size = None;
+            }
+            tracing::info!(id, ?target, "退出全屏");
         }
+        self.apply_fullscreen_state(id, fullscreen);
         self.shell.set_focus(id);
         self.arrange();
+    }
+
+    /// 向客户端通告 xdg-shell 全屏状态；X11 窗口直接改 WM 属性。
+    fn apply_fullscreen_state(&mut self, id: WindowId, fullscreen: bool) {
+        let Some(window) = self.shell.window(id).cloned() else {
+            return;
+        };
+        if let Some(toplevel) = window.toplevel() {
+            use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
+            toplevel.with_pending_state(|state| {
+                if fullscreen {
+                    state.states.set(xdg_toplevel::State::Fullscreen);
+                } else {
+                    state.states.unset(xdg_toplevel::State::Fullscreen);
+                    state.size = None;
+                }
+            });
+            toplevel.send_pending_configure();
+        }
+        #[cfg(feature = "xwayland")]
+        if let Some(surface) = window.x11_surface() {
+            if let Err(err) = surface.set_fullscreen(fullscreen) {
+                tracing::warn!(id, "设置 X11 全屏状态失败：{err}");
+            }
+        }
     }
 
     /// 浮动层与平铺层之间切换。
@@ -233,18 +274,16 @@ impl State {
         }
     }
 
-    /// 显示/隐藏每窗口标题条（基线 `toggletitlebar`）。
-    fn toggle_titlebar(&mut self) {
-        let enabled = !self
-            .title_bars
-            .values()
-            .next()
-            .is_some_and(|titles| titles.is_enabled());
-        for titles in self.title_bars.values_mut() {
-            titles.set_enabled(enabled);
+    /// 显示/隐藏所有输出上的 bar。
+    fn toggle_bar(&mut self) {
+        let shown = self.focused_bar().is_none_or(|bar| !bar.enabled());
+        for bar in self.bars.values_mut() {
+            bar.set_enabled(shown);
         }
-        tracing::info!(enabled, "切换窗口标题条");
-        self.arrange();
+        tracing::info!(shown, "切换 bar 显示");
+        self.refresh_work_area();
+        self.refresh_bar();
+        self.request_redraw();
     }
 
     fn focus_direction(&mut self, direction: Direction) {
@@ -387,9 +426,6 @@ impl State {
             Ok(config) => {
                 self.binds = crate::input::Binds::from_config(&config);
                 self.shell.set_default_layout(config.layout.default.into());
-                for titles in self.title_bars.values_mut() {
-                    titles.reconfigure(&config.general);
-                }
                 for bar in self.bars.values_mut() {
                     bar.reconfigure(&config.general);
                 }

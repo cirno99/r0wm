@@ -184,9 +184,8 @@ fn redraw(state: &mut State) {
     let Some(output) = state.output.clone() else {
         return;
     };
-    // bar 内容（tag/焦点/标题）与并口标题条可能刚变；位图只在内容变化时重建。
+    // bar 内容（tag/焦点/标题）可能刚变；位图只在内容变化时重建。
     state.update_bar(&output);
-    state.update_titles(&output);
     let Some(mut data) = state.winit_data.take() else {
         return;
     };
@@ -242,15 +241,6 @@ fn redraw(state: &mut State) {
                     );
                 }
             }
-            if let Some(titles) = state.titles_for(&output) {
-                overlay.extend(
-                    titles
-                        .elements(renderer)
-                        .into_iter()
-                        .map(OverlayElement::Bar),
-                );
-            }
-
             // 只画归属于本输出的窗口：跨在输出边界上的列不会被画到邻屏，
             // 但在本输出上该可见的部分仍然保留。
             let render_space = state.render_space_for_output(&output);

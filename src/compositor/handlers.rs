@@ -361,7 +361,41 @@ impl XdgShellHandler for State {
         surface: ToplevelSurface,
         _output: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
     ) {
-        surface.send_configure();
+        let wl_surface = surface.wl_surface().clone();
+        if let Some(id) = self.shell.id_of_surface(&wl_surface) {
+            // 进入全屏层：窗口占满输出，bar 自动隐藏。
+            self.set_fullscreen(id, true);
+        } else {
+            let size = self
+                .output
+                .as_ref()
+                .and_then(|output| self.space.output_geometry(output))
+                .map(|geo| geo.size);
+            surface.with_pending_state(|state| {
+                state.states.set(xdg_toplevel::State::Fullscreen);
+                if let Some(size) = size {
+                    state.size = Some(size);
+                }
+            });
+            if surface.is_initial_configure_sent() {
+                surface.send_configure();
+            }
+        }
+    }
+
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        let wl_surface = surface.wl_surface().clone();
+        if let Some(id) = self.shell.id_of_surface(&wl_surface) {
+            self.set_fullscreen(id, false);
+        } else {
+            surface.with_pending_state(|state| {
+                state.states.unset(xdg_toplevel::State::Fullscreen);
+                state.size = None;
+            });
+            if surface.is_initial_configure_sent() {
+                surface.send_configure();
+            }
+        }
     }
 
     fn show_window_menu(

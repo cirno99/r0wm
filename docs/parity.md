@@ -12,10 +12,10 @@
 | 3 | tag 模型（9 tag、位掩码、多选可见、toggle_tag、view_prev、shift_view） | `src/layout.c` | 完成 | 单测 + 嵌套冒烟 |
 | 4 | 窗口圆角 / squircle 边框 | `src/corner.c` | 未开始 | 真机 |
 | 5 | 窗口不透明度 / 模糊 | `src/opacity.c` | 未开始 | 真机 |
-| 6 | 每窗口标题条 + 悬停关闭按钮 | `src/bar.c` | 完成 | 单测 + 嵌套冒烟 |
+| 6 | 每窗口标题条 + 悬停关闭按钮 | `src/bar.c` | 有意移除 | 标题固定画在 bar 中间 |
 | 7 | tab 组（基线 tabbed 布局） | `src/layout.c` | 完成 | 单测 + 嵌套冒烟 |
 | 8 | 拖动窗口 + 平铺交换 + 边缘吸附（move_snap） + 交互缩放 | `src/client.c` / `input.c` | 完成 | 单测 + 嵌套冒烟 |
-| 9 | 状态栏（tags/布局符号/标题/状态文本与转义） | `src/bar.c` | 部分 | 单测 + 嵌套冒烟 |
+| 9 | 状态栏（tags/布局符号/居中标题/状态文本与转义） | `src/bar.c` | 完成 | 单测 + 嵌套冒烟 |
 | 10 | 状态文本点击/滚动执行命令 | `src/bar.c` | 完成 | 单测 |
 | 11 | 通知（图标/优先级/动作） | `src/notify.c` | 部分 | 单测 + 嵌套冒烟 |
 | 12 | runner（搜索/开关窗口/启动应用 + 计算器） | `src/runner.c` | 完成 | 单测 + 嵌套冒烟 |
@@ -31,7 +31,7 @@
 | 22 | 输入抑制（inhibit 快捷键）与打字时隐藏光标 | `src/input.c` | 未开始 | 真机 |
 | 23 | 光标（XCursor 主题 / 客户端自绘） | `src/input.c`（wlroots 光标） | 完成 | 单测 + 嵌套冒烟 |
 | 24 | 分数缩放（输出 scale + fractional-scale-v1） | `src/monitor.c` | 完成 | 嵌套冒烟 |
-| 25 | 多输出（每输出独立 tagset / 工作区 / bar / 标题条） | `src/monitor.c` | 完成 | 真机 |
+| 25 | 多输出（每输出独立 tagset / 工作区 / bar，bar 可在任意输出显示） | `src/monitor.c` | 完成 | 真机 |
 
 ## 相对基线的欠账（基线有、r0wm 不做或不完全等价）
 
