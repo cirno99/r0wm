@@ -4,19 +4,13 @@
 //! 由 [`crate::systray`] 的服务线程经 dbusmenu 拉取，这里只负责排版、高亮与
 //! 命中测试。一次只显示一层；选中子菜单时服务线程会推来新的一层。
 
-use smithay::{
-    backend::{
-        allocator::Fourcc,
-        renderer::{
-            ImportAll, ImportMem,
-            element::{
-                Kind,
-                memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
-            },
-        },
-    },
-    utils::{Logical, Physical, Point, Rectangle, Size, Transform},
+use smithay::backend::allocator::Fourcc;
+use smithay::backend::renderer::element::Kind;
+use smithay::backend::renderer::element::memory::{
+    MemoryRenderBuffer, MemoryRenderBufferRenderElement,
 };
+use smithay::backend::renderer::{ImportAll, ImportMem};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Size, Transform};
 
 use super::paint::{Fonts, Painter, Pixmap};
 use crate::config::General;
@@ -386,7 +380,9 @@ mod tests {
         assert!(
             pixmap
                 .data
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|px| [px[0], px[1], px[2]] == selected),
             "悬停行应当有选中底色"
         );

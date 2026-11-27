@@ -3,26 +3,23 @@
 //! 键盘先过绑定表：命中就执行动作并截断事件，否则交给客户端。
 //! 指针在 `super` 按下时做「左键拖动 / 右键缩放窗口」，其余情况照常转发。
 
-use smithay::{
-    backend::input::{
-        AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
-        InputTime, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
-        PointerMotionEvent,
-    },
-    desktop::Window,
-    input::{
-        keyboard::FilterResult,
-        pointer::{AxisFrame, ButtonEvent, Focus, MotionEvent},
-    },
-    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
-    utils::{Logical, Point, Rectangle, SERIAL_COUNTER},
+use smithay::backend::input::{
+    AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
+    InputTime, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+    PointerMotionEvent,
 };
+use smithay::desktop::Window;
+use smithay::input::keyboard::{FilterResult, Keysym};
+use smithay::input::pointer::{AxisFrame, ButtonEvent, Focus, MotionEvent};
+use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
+use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial};
 
-use super::{
-    grabs::{MoveSurfaceGrab, ResizeSurfaceGrab},
-    state::State,
-};
-use crate::{action::Action, layout::TiledLayout, ui::bar::BarHit};
+use super::grabs::{MoveSurfaceGrab, ResizeSurfaceGrab};
+use super::state::State;
+use crate::action::Action;
+use crate::layout::TiledLayout;
+use crate::shell::{Layer, WindowId};
+use crate::ui::bar::BarHit;
 
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
@@ -87,28 +84,26 @@ impl State {
                 state.keyboard_modifiers = *modifiers;
                 // 命令提示打开时独占键盘（基线 `runner_active`），优先级高于选择器。
                 if state.runner.active() {
-                    if key_state == smithay::backend::input::KeyState::Pressed {
+                    if key_state == KeyState::Pressed {
                         state.runner_key(handle.modified_sym(), modifiers);
                     }
                     return FilterResult::Intercept(());
                 }
                 // 托盘菜单打开时也独占键盘；Esc 收起（基线 `traypopup_dismiss`）。
                 if state.tray_popup_active() {
-                    if key_state == smithay::backend::input::KeyState::Pressed
-                        && handle.modified_sym() == smithay::input::keyboard::Keysym::Escape
-                    {
+                    if key_state == KeyState::Pressed && handle.modified_sym() == Keysym::Escape {
                         state.tray_popup_dismiss();
                     }
                     return FilterResult::Intercept(());
                 }
                 // 动作选择器打开时它独占键盘（基线 `notifypicking`）。
                 if state.notify_pick.is_some() {
-                    if key_state == smithay::backend::input::KeyState::Pressed {
+                    if key_state == KeyState::Pressed {
                         state.notify_pick_key(&handle.raw_syms());
                     }
                     return FilterResult::Intercept(());
                 }
-                if key_state != smithay::backend::input::KeyState::Pressed {
+                if key_state != KeyState::Pressed {
                     return FilterResult::Forward;
                 }
                 // 用未修饰的 keysym 查表，`Shift+h` 才能命中配置里的 `"h"`。
@@ -296,7 +291,7 @@ impl State {
     }
 
     /// 把指针移到某个窗口中心；键盘切输出/移动窗口后调用，真正“鼠标跟着焦点走”。
-    pub(crate) fn warp_pointer_to_window(&mut self, id: crate::shell::WindowId) {
+    pub(crate) fn warp_pointer_to_window(&mut self, id: WindowId) {
         let Some(geo) = self
             .shell
             .window(id)
@@ -386,7 +381,7 @@ impl State {
                         .shell
                         .id_of_window(&window)
                         .and_then(|id| self.shell.find(id))
-                        .is_some_and(|entry| entry.layer != crate::shell::Layer::Fullscreen);
+                        .is_some_and(|entry| entry.layer != Layer::Fullscreen);
                     if movable
                         && let Some(start_data) = pointer.grab_start_data()
                         && let Some(initial_window_location) = self.space.element_location(&window)
@@ -588,11 +583,7 @@ impl State {
 
     /// 键盘/指针焦点一起落到某个窗口上；`None` 表示清空焦点。
     /// 具体映射、滚动与激活态由 [`State::arrange`] 统一处理。
-    pub fn focus_window(
-        &mut self,
-        id: Option<crate::shell::WindowId>,
-        _serial: smithay::utils::Serial,
-    ) {
+    pub fn focus_window(&mut self, id: Option<WindowId>, _serial: Serial) {
         match id {
             Some(id) if self.shell.find(id).is_some() => {
                 // 浮动窗口拖动跨屏后 `Shell` 里的输出还是旧的；焦点要跟着
@@ -632,10 +623,10 @@ fn corner_edges(
 }
 
 /// 全屏窗口不参与交互缩放；平铺/浮动窗口都允许。
-fn can_resize(state: &State, id: crate::shell::WindowId) -> bool {
+fn can_resize(state: &State, id: WindowId) -> bool {
     matches!(
         state.shell.find(id).map(|entry| entry.layer),
-        Some(crate::shell::Layer::Tiled | crate::shell::Layer::Floating)
+        Some(Layer::Tiled | Layer::Floating)
     )
 }
 

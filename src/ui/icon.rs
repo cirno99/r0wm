@@ -9,11 +9,9 @@
 //! - 服务端下发的 `image-data` 只缩不放（`shrink`）；
 //! - 从文件读到的图标缩放到方框内，允许放大（`fit`）。
 
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
-};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// 解码后的 RGBA 图标（未预乘）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -306,7 +304,7 @@ fn render_svg(data: &[u8], path: &Path, max: u32) -> Option<Icon> {
 
 /// tiny-skia 输出预乘 alpha，bar 的混合按直通 alpha 算。
 fn unpremultiply(rgba: &mut [u8]) {
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         let alpha = pixel[3] as u32;
         if alpha == 0 {
             pixel[..3].fill(0);

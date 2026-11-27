@@ -7,19 +7,13 @@
 //! 这一版覆盖 tags、布局名、焦点窗口标题、状态文本（含颜色转义与可点击区域，
 //! 见 [`super::status`]）、通知、命令提示与托盘；托盘菜单浮层见 `super::tray`。
 
-use smithay::{
-    backend::{
-        allocator::Fourcc,
-        renderer::{
-            ImportAll, ImportMem,
-            element::{
-                Kind,
-                memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
-            },
-        },
-    },
-    utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transform},
+use smithay::backend::allocator::Fourcc;
+use smithay::backend::renderer::element::Kind;
+use smithay::backend::renderer::element::memory::{
+    MemoryRenderBuffer, MemoryRenderBufferRenderElement,
 };
+use smithay::backend::renderer::{ImportAll, ImportMem};
+use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transform};
 
 use super::icon::Icon;
 use super::paint::{Fonts, Painter, Pixmap};
@@ -221,17 +215,34 @@ pub struct Bar {
 /// 命中区：矩形 + 点击段。
 type Hits = Vec<(Rectangle<i32, Logical>, BarHit)>;
 
+/// 由字体设置推出的 bar 度量（逻辑像素）。
+struct BarMetrics {
+    font_size: f32,
+    line_height: f32,
+    /// bar 的逻辑高度。
+    height: i32,
+}
+
+/// 中栅（命令提示 / 通知 / 标题）的物理像素区域。
+struct CellArea {
+    left: i32,
+    right: i32,
+    phys_h: i32,
+    y_off: i32,
+    scale: f64,
+}
+
 impl Bar {
     pub fn new(general: &General, fonts: Arc<Mutex<Fonts>>) -> Self {
-        let (font_size, line_height, height) = Self::metrics(general);
+        let metrics = Self::metrics(general);
 
         Self {
             enabled: general.bar_enabled,
             at_top: general.bar_position == BarPosition::Top,
-            height,
+            height: metrics.height,
             painter: Painter::new(
-                font_size,
-                line_height,
+                metrics.font_size,
+                metrics.line_height,
                 general.font_family.clone(),
                 fonts.clone(),
             ),
@@ -260,8 +271,8 @@ impl Bar {
         }
     }
 
-    /// 由字体设置推出 (字体大小, 行高, bar 逻辑高度)。
-    fn metrics(general: &General) -> (f32, f32, i32) {
+    /// 由字体设置推出度量。
+    fn metrics(general: &General) -> BarMetrics {
         let font_size = general.font_size.max(6.0);
         let line_height = font_size * 1.25;
         // 基线 `barheight` 是字体行高的倍数，0 表示自动。
@@ -271,18 +282,22 @@ impl Bar {
             1.1
         };
         let height = (line_height * multiplier).round().max(font_size + 6.0) as i32;
-        (font_size, line_height, height)
+        BarMetrics {
+            font_size,
+            line_height,
+            height,
+        }
     }
 
     /// 热重载后更新设置；字体 / 高度变化会重建 painter 与位图。
     pub fn reconfigure(&mut self, general: &General) {
-        let (font_size, line_height, height) = Self::metrics(general);
+        let metrics = Self::metrics(general);
         self.enabled = general.bar_enabled;
         self.at_top = general.bar_position == BarPosition::Top;
-        self.height = height;
+        self.height = metrics.height;
         self.painter = Painter::new(
-            font_size,
-            line_height,
+            metrics.font_size,
+            metrics.line_height,
             general.font_family.clone(),
             self.fonts.clone(),
         );
@@ -413,10 +428,10 @@ impl Bar {
             return;
         };
         let (pixmap, hits) = self.rasterize(&view);
-        if let Ok(path) = std::env::var("R0WM_BAR_DUMP") {
-            if let Err(err) = std::fs::write(&path, pixmap.to_ppm()) {
-                tracing::warn!(path, "bar 位图导出失败：{err}");
-            }
+        if let Ok(path) = std::env::var("R0WM_BAR_DUMP")
+            && let Err(err) = std::fs::write(&path, pixmap.to_ppm())
+        {
+            tracing::warn!(path, "bar 位图导出失败：{err}");
         }
         let (phys_w, phys_h) = (pixmap.width, pixmap.height);
         if self.buffer_size == (phys_w, phys_h)
@@ -542,16 +557,28 @@ impl Bar {
 
         // 中：命令提示优先，其次是通知，最后才是焦点窗口标题。
         if let Some(runner) = &view.runner {
-            self.draw_runner(&mut pixmap, runner, x + pad, right, phys_h, y_off, scale);
+            self.draw_runner(
+                &mut pixmap,
+                runner,
+                CellArea {
+                    left: x + pad,
+                    right,
+                    phys_h,
+                    y_off,
+                    scale,
+                },
+            );
         } else if let Some(notify) = &view.notify {
             self.draw_notify(
                 &mut pixmap,
                 notify,
-                x + pad,
-                right,
-                phys_h,
-                y_off,
-                scale,
+                CellArea {
+                    left: x + pad,
+                    right,
+                    phys_h,
+                    y_off,
+                    scale,
+                },
                 &mut hits,
             );
         } else if !view.title.is_empty() && right > x + pad {
@@ -659,18 +686,20 @@ impl Bar {
     /// 画通知：左侧进度条、图标、正文、动作提示/选择器、历史位置。
     ///
     /// 坐标全是物理像素；返回值不直接用，命中区追加到 `hits`。
-    #[allow(clippy::too_many_arguments)]
     fn draw_notify(
         &mut self,
         pixmap: &mut Pixmap,
         view: &NotifyView,
-        left: i32,
-        right: i32,
-        phys_h: i32,
-        y_off: i32,
-        scale: f64,
+        area: CellArea,
         hits: &mut Hits,
     ) {
+        let CellArea {
+            left,
+            right,
+            phys_h,
+            y_off,
+            scale,
+        } = area;
         if right <= left {
             return;
         }
@@ -869,17 +898,14 @@ impl Bar {
     /// 画命令提示：图标位、输入行（带光标）、补全/计算结果，后面紧跟候选。
     ///
     /// 与基线 `drawselbar` 一样，提示和候选共用中间那一格，超出就截断。
-    #[allow(clippy::too_many_arguments)]
-    fn draw_runner(
-        &mut self,
-        pixmap: &mut Pixmap,
-        view: &RunnerView,
-        left: i32,
-        right: i32,
-        phys_h: i32,
-        y_off: i32,
-        scale: f64,
-    ) {
+    fn draw_runner(&mut self, pixmap: &mut Pixmap, view: &RunnerView, area: CellArea) {
+        let CellArea {
+            left,
+            right,
+            phys_h,
+            y_off,
+            scale,
+        } = area;
         if right <= left {
             return;
         }
@@ -1277,7 +1303,7 @@ mod tests {
         let (pixmap, _) = bar.rasterize(&view(800));
         let bg = [BG[2], BG[1], BG[0], 0xff];
         assert!(
-            pixmap.data.chunks_exact(4).any(|px| px != bg),
+            pixmap.data.as_chunks::<4>().0.iter().any(|px| *px != bg),
             "bar 上除了底色应当还有文字或 tag 色块"
         );
     }
@@ -1371,14 +1397,18 @@ mod tests {
         assert!(
             pixmap
                 .data
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|px| px[0] == 0x00 && px[1] == 0x00 && px[2] == 0xff && px[3] == 0xff)
         );
         // 第二条候选没有图标，画的是基线配色的占位方块。
         assert!(
             pixmap
                 .data
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|px| px[0] == 0x2e && px[1] == 0x2e && px[2] == 0x2e)
         );
     }
@@ -1414,7 +1444,9 @@ mod tests {
         assert!(
             pixmap
                 .data
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|px| px.len() == 4 && [px[0], px[1], px[2]] == pill)
         );
         assert_ne!(bar.hit(Point::from((400.0, 5.0))), Some(BarHit::Notify));
@@ -1571,7 +1603,7 @@ mod tests {
             "^c#ffcc00^10:05^d^ ^b#223344^bat 87%^d^ ^s!echo hi^vol^e^ ^c#ff5555^12%^d^".into();
         let (pixmap, _) = bar.rasterize(&v);
         let mut ppm = format!("P6\n{} {}\n255\n", pixmap.width, pixmap.height).into_bytes();
-        for px in pixmap.data.chunks_exact(4) {
+        for px in pixmap.data.as_chunks::<4>().0 {
             ppm.extend_from_slice(&[px[2], px[1], px[0]]);
         }
         std::fs::write(&path, ppm).expect("写 PPM 失败");

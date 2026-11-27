@@ -5,12 +5,10 @@
 
 use std::process::Command;
 
-use crate::{
-    action::Action,
-    config::Config,
-    layout::{Direction, TiledLayout},
-    shell::{Layer, WindowId},
-};
+use crate::action::Action;
+use crate::config::Config;
+use crate::layout::{Direction, TiledLayout};
+use crate::shell::{Layer, WindowId};
 
 use super::state::State;
 
@@ -116,9 +114,9 @@ impl State {
         if self.shell.consume_tiled(id, direction) {
             self.shell.set_focus(id);
             self.after_focus_change();
-            tracing::info!(id, ?direction, "窗口并入相邻列");
+            tracing::info!(%id, ?direction, "窗口并入相邻列");
         } else {
-            tracing::debug!(id, ?direction, "当前布局/列不支持并入");
+            tracing::debug!(%id, ?direction, "当前布局/列不支持并入");
         }
     }
 
@@ -130,7 +128,7 @@ impl State {
         if self.shell.expel_tiled(id) {
             self.shell.set_focus(id);
             self.after_focus_change();
-            tracing::info!(id, "窗口拆到新列");
+            tracing::info!(%id, "窗口拆到新列");
         }
     }
 
@@ -169,7 +167,7 @@ impl State {
             return;
         }
         let output = entry.output.clone();
-        let restore = entry.fullscreen_restore.clone();
+        let restore = entry.fullscreen_restore;
 
         if fullscreen {
             let area = self
@@ -193,7 +191,7 @@ impl State {
                 entry.floating_loc = Some((area.0, area.1));
                 entry.configured_size = None;
             }
-            tracing::info!(id, "进入全屏");
+            tracing::info!(%id, "进入全屏");
         } else {
             let (target, location) = restore.unwrap_or((Layer::Tiled, None));
             if !self.shell.set_layer(id, target) {
@@ -204,7 +202,7 @@ impl State {
                 entry.floating_loc = location;
                 entry.configured_size = None;
             }
-            tracing::info!(id, ?target, "退出全屏");
+            tracing::info!(%id, ?target, "退出全屏");
         }
         self.apply_fullscreen_state(id, fullscreen);
         self.shell.set_focus(id);
@@ -229,10 +227,10 @@ impl State {
             toplevel.send_pending_configure();
         }
         #[cfg(feature = "xwayland")]
-        if let Some(surface) = window.x11_surface() {
-            if let Err(err) = surface.set_fullscreen(fullscreen) {
-                tracing::warn!(id, "设置 X11 全屏状态失败：{err}");
-            }
+        if let Some(surface) = window.x11_surface()
+            && let Err(err) = surface.set_fullscreen(fullscreen)
+        {
+            tracing::warn!(%id, "设置 X11 全屏状态失败：{err}");
         }
     }
 
@@ -257,7 +255,7 @@ impl State {
         }
         self.shell.set_focus(id);
         self.after_focus_change();
-        tracing::info!(id, ?target, "切换窗口层");
+        tracing::info!(%id, ?target, "切换窗口层");
     }
 
     /// 浮动窗口置顶（sticky）：永远可见且永远在最上层。
@@ -267,10 +265,10 @@ impl State {
         };
         match self.shell.toggle_sticky(id) {
             Some(sticky) => {
-                tracing::info!(id, sticky, "切换 sticky");
+                tracing::info!(%id, sticky, "切换 sticky");
                 self.arrange();
             }
-            None => tracing::warn!(id, "只有浮动窗口可以置顶（sticky）"),
+            None => tracing::warn!(%id, "只有浮动窗口可以置顶（sticky）"),
         }
     }
 
@@ -383,7 +381,7 @@ impl State {
         if let Some(id) = self.shell.focus() {
             self.warp_pointer_to_window(id);
         }
-        tracing::info!(output = %name, window = id, "移动窗口到下一个输出");
+        tracing::info!(output = %name, window = %id, "移动窗口到下一个输出");
     }
 
     fn cycle_tab(&mut self, step: isize) {

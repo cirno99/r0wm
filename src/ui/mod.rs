@@ -16,19 +16,9 @@
 pub mod bar;
 pub mod cursor;
 pub mod icon;
+mod overlay;
 pub mod paint;
 pub mod status;
 pub mod tray;
 
-use smithay::{
-    backend::renderer::{ImportAll, ImportMem, element::memory::MemoryRenderBufferRenderElement},
-    render_elements,
-};
-
-render_elements! {
-    /// 叠在窗口之上的合成器自绘元素（bar 与光标）。
-    pub OverlayElement<R> where R: ImportAll + ImportMem;
-    Cursor=cursor::CursorRenderElement<R>,
-    /// bar 是内存位图元素。
-    Bar=MemoryRenderBufferRenderElement<R>,
-}
+pub use overlay::OverlayElement;

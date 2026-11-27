@@ -8,21 +8,54 @@
 //! 这样 tag 与几何逻辑可以脱离 `Window` 单测。本模块负责把窗口 id 与
 //! 布局、焦点栈缝起来。
 
-use smithay::{
-    desktop::Window,
-    reexports::wayland_server::{
-        Resource, backend::ObjectId, protocol::wl_surface::WlSurface,
-    },
-    wayland::seat::WaylandFocus,
-};
+use smithay::desktop::Window;
+use smithay::reexports::wayland_server::Resource;
+use smithay::reexports::wayland_server::backend::ObjectId;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::wayland::seat::WaylandFocus;
 
 use std::collections::HashMap;
 
-use crate::layout::{Direction, Fraction, Rect, TiledLayout, TitleSlice, WorkspaceSet, lowest_tag};
+use crate::layout::{
+    self, Direction, Fraction, Rect, ResizeEdges, TiledLayout, TitleSlice, WorkspaceSet,
+};
 
-/// 窗口编号：合成器内部的不透明 id，进入布局层后就是 `u64`。
-pub type WindowId = u64;
+/// 窗口编号：合成器内部的不透明标识，进入布局层时转换为裸 `u64`。
+///
+/// 用新类型而不是 `u64` 别名，避免与输出下标、tag 掩码等其它整数混用。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WindowId(u64);
 
+impl WindowId {
+    pub const fn new(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    /// 布局层只认 `u64`，这是唯一的转换出口。
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl From<u64> for WindowId {
+    fn from(raw: u64) -> Self {
+        Self(raw)
+    }
+}
+
+impl From<WindowId> for u64 {
+    fn from(id: WindowId) -> Self {
+        id.0
+    }
+}
+
+impl std::fmt::Display for WindowId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// 窗口所在层。
 /// 窗口所在层。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Layer {
@@ -136,7 +169,7 @@ pub struct Shell {
 impl Shell {
     pub fn new(default_layout: TiledLayout, default_width: Fraction) -> Self {
         Self {
-            next_id: 1,
+            next_id: WindowId::new(1),
             windows: Vec::new(),
             indices: HashMap::new(),
             ids_by_window: HashMap::new(),
@@ -178,13 +211,13 @@ impl Shell {
         let tags = entry.tags;
         let home = self
             .layouts(&old_output)
-            .and_then(|layouts| layouts.home_of(id));
+            .and_then(|layouts| layouts.home_of(id.get()));
 
         if layer == Layer::Tiled
             && home.is_some()
             && let Some(layouts) = self.layouts_mut(&old_output)
         {
-            layouts.remove(id);
+            layouts.remove(id.get());
         }
         if let Some(entry) = self.find_mut(id) {
             entry.output = new_output.to_string();
@@ -198,9 +231,10 @@ impl Shell {
                 .unwrap_or(tags);
             let focused = self
                 .mru_in_tag(new_output, target)
-                .filter(|focused| *focused != id);
+                .filter(|focused| *focused != id)
+                .map(WindowId::get);
             if let Some(layouts) = self.layouts_mut(new_output) {
-                layouts.insert(target, focused, id);
+                layouts.insert(target, focused, id.get());
             }
         }
     }
@@ -216,17 +250,18 @@ impl Shell {
     /// 登记一个新窗口，并让它获得焦点。
     pub fn add(&mut self, window: Window, layer: Layer, tags: u32, output: &str) -> WindowId {
         let id = self.next_id;
-        self.next_id += 1;
+        self.next_id = WindowId::new(id.get() + 1);
 
         let focused = (layer == Layer::Tiled)
             .then(|| self.mru_in_tag(output, tags))
-            .flatten();
+            .flatten()
+            .map(WindowId::get);
         if layer == Layer::Tiled {
             // 输出可能刚上线、还没经过 `add_output`；按需补一套布局状态。
             self.layouts
                 .entry(output.to_string())
                 .or_insert_with(|| WorkspaceSet::new(self.default_layout, self.default_width))
-                .insert(tags, focused, id);
+                .insert(tags, focused, id.get());
         }
 
         // 索引要先于把窗口移进表里准备好：`Window` 的句柄与顶层 surface 都只在这里
@@ -278,7 +313,7 @@ impl Shell {
         if removed.layer == Layer::Tiled
             && let Some(layouts) = self.layouts_mut(&removed.output)
         {
-            layouts.remove(id);
+            layouts.remove(id.get());
         }
         Some(id)
     }
@@ -455,7 +490,12 @@ impl Shell {
     /// 本轮 arrange 的平铺目标矩形。
     pub fn arrange_targets(&self, output: &str, work: Rect) -> Vec<(WindowId, Rect)> {
         self.layouts(output)
-            .map(|l| l.arrange_targets(work))
+            .map(|l| {
+                l.arrange_targets(work)
+                    .into_iter()
+                    .map(|(id, rect)| (WindowId::new(id), rect))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -478,7 +518,7 @@ impl Shell {
             && entry.output == output
             && let Some(layouts) = self.layouts_mut(output)
         {
-            layouts.note_focus(id, work);
+            layouts.note_focus(id.get(), work);
         }
     }
 
@@ -507,6 +547,7 @@ impl Shell {
             layouts
                 .workspace(tag)
                 .and_then(|workspace| workspace.top_window())
+                .map(WindowId::new)
         })?;
         if let Some(layouts) = self.layouts_mut(output) {
             layouts.set_focused_tag(tag);
@@ -525,10 +566,11 @@ impl Shell {
         if self.focus_frozen() {
             return None;
         }
-        let focused = self.focus();
+        let focused = self.focus().map(WindowId::get);
         let id = self
             .layouts_mut(output)?
-            .focus_column(direction, focused, work)?;
+            .focus_column(direction, focused, work)
+            .map(WindowId::new)?;
         self.focus.set(id);
         Some(id)
     }
@@ -538,8 +580,11 @@ impl Shell {
         if self.focus_frozen() {
             return None;
         }
-        let focused = self.focus();
-        let id = self.layouts_mut(output)?.cycle_tab(focused, step)?;
+        let focused = self.focus().map(WindowId::get);
+        let id = self
+            .layouts_mut(output)?
+            .cycle_tab(focused, step)
+            .map(WindowId::new)?;
         self.focus.set(id);
         Some(id)
     }
@@ -584,21 +629,22 @@ impl Shell {
 
         let old_home = self
             .layouts(&output)
-            .and_then(|layouts| layouts.home_of(id));
+            .and_then(|layouts| layouts.home_of(id.get()));
         let visible = self.visible_tags(&output);
         let new_home = old_home
             .filter(|home| home & mask != 0 && home & visible != 0)
-            .or_else(|| lowest_tag(mask & visible))
-            .or_else(|| lowest_tag(mask));
+            .or_else(|| layout::lowest_tag(mask & visible))
+            .or_else(|| layout::lowest_tag(mask));
 
         if layer == Layer::Tiled && new_home != old_home {
             let focused = new_home
                 .and_then(|tag| self.mru_in_tag(&output, tag))
-                .filter(|focused| *focused != id);
+                .filter(|focused| *focused != id)
+                .map(WindowId::get);
             if let Some(layouts) = self.layouts_mut(&output) {
-                layouts.remove(id);
+                layouts.remove(id.get());
                 if let Some(new) = new_home {
-                    layouts.insert(new, focused, id);
+                    layouts.insert(new, focused, id.get());
                 }
             }
         }
@@ -616,20 +662,23 @@ impl Shell {
             .iter()
             .filter(|entry| entry.layer == Layer::Tiled && entry.output == output)
             .filter_map(|entry| {
-                let home = self.layouts(output)?.home_of(entry.id)?;
+                let home = self.layouts(output)?.home_of(entry.id.get())?;
                 if home & visible != 0 {
                     return None;
                 }
-                let target = lowest_tag(entry.tags & visible)?;
+                let target = layout::lowest_tag(entry.tags & visible)?;
                 (target != home).then_some((entry.id, target))
             })
             .collect();
 
         for (id, to) in moves {
-            let focused = self.mru_in_tag(output, to).filter(|focused| *focused != id);
+            let focused = self
+                .mru_in_tag(output, to)
+                .filter(|focused| *focused != id)
+                .map(WindowId::get);
             if let Some(layouts) = self.layouts_mut(output) {
-                layouts.remove(id);
-                layouts.insert(to, focused, id);
+                layouts.remove(id.get());
+                layouts.insert(to, focused, id.get());
             }
         }
     }
@@ -649,24 +698,25 @@ impl Shell {
         let output = entry.output.clone();
         let home = self
             .layouts(&output)
-            .and_then(|layouts| layouts.home_of(id));
+            .and_then(|layouts| layouts.home_of(id.get()));
         let was_tiled = entry.layer == Layer::Tiled;
         let visible = self.visible_tags(&output);
 
         let target_home = home
             .filter(|tag| tag & tags != 0)
-            .or_else(|| lowest_tag(tags & visible))
-            .or_else(|| lowest_tag(tags));
+            .or_else(|| layout::lowest_tag(tags & visible))
+            .or_else(|| layout::lowest_tag(tags));
         let focused = target_home.and_then(|tag| {
             self.mru_in_tag(&output, tag)
                 .filter(|focused| *focused != id)
+                .map(WindowId::get)
         });
 
         if was_tiled
             && home.is_some()
             && let Some(layouts) = self.layouts_mut(&output)
         {
-            layouts.remove(id);
+            layouts.remove(id.get());
         }
         if let Some(entry) = self.find_mut(id) {
             entry.layer = layer;
@@ -677,7 +727,7 @@ impl Shell {
             && let Some(tag) = target_home
             && let Some(layouts) = self.layouts_mut(&output)
         {
-            layouts.insert(tag, focused, id);
+            layouts.insert(tag, focused, id.get());
         }
         true
     }
@@ -687,7 +737,7 @@ impl Shell {
         &mut self,
         id: WindowId,
         work: Rect,
-        edges: crate::layout::ResizeEdges,
+        edges: ResizeEdges,
         dx: f64,
         dy: f64,
     ) -> bool {
@@ -699,7 +749,7 @@ impl Shell {
         }
         let output = entry.output.clone();
         self.layouts_mut(&output)
-            .is_some_and(|layouts| layouts.resize(id, work, edges, dx, dy))
+            .is_some_and(|layouts| layouts.resize(id.get(), work, edges, dx, dy))
     }
 
     /// scroll 布局下把窗口并入相邻列。
@@ -712,7 +762,7 @@ impl Shell {
         }
         let output = entry.output.clone();
         self.layouts_mut(&output)
-            .is_some_and(|layouts| layouts.consume(id, direction))
+            .is_some_and(|layouts| layouts.consume(id.get(), direction))
     }
 
     /// scroll 布局下把窗口从当前列拆到右侧新列。
@@ -725,7 +775,7 @@ impl Shell {
         }
         let output = entry.output.clone();
         self.layouts_mut(&output)
-            .is_some_and(|layouts| layouts.expel(id))
+            .is_some_and(|layouts| layouts.expel(id.get()))
     }
 
     /// 交换两个平铺窗口的布局位置（拖动平铺窗口时使用）。
@@ -740,7 +790,8 @@ impl Shell {
         let Some(output) = self.find(a).map(|entry| entry.output.clone()) else {
             return false;
         };
-        self.layouts_mut(&output).is_some_and(|l| l.swap(a, b))
+        self.layouts_mut(&output)
+            .is_some_and(|l| l.swap(a.get(), b.get()))
     }
 
     /// 浮动窗口的 sticky 开关：置顶且在所有 tag 可见。
@@ -766,6 +817,7 @@ impl Shell {
                 layouts
                     .workspace(layouts.focused_tag())
                     .and_then(|workspace| workspace.top_window())
+                    .map(WindowId::new)
             })
             .filter(|id| {
                 self.find(*id).is_some_and(|entry| {
@@ -801,7 +853,7 @@ impl Shell {
                     && entry.layer == Layer::Tiled
                     && self
                         .layouts(output)
-                        .and_then(|layouts| layouts.home_of(*id))
+                        .and_then(|layouts| layouts.home_of((*id).get()))
                         .is_none_or(|home| home == tag)
             })
         })
@@ -828,26 +880,26 @@ mod tests {
 
     #[test]
     fn focus_prefers_most_recent() {
-        let mut stack = FocusStack::new(vec![3, 2, 1]);
-        assert_eq!(stack.current(), Some(3));
-        stack.set(2);
-        assert_eq!(stack.current(), Some(2));
+        let mut stack = FocusStack::new(vec![WindowId::new(3), WindowId::new(2), WindowId::new(1)]);
+        assert_eq!(stack.current(), Some(WindowId::new(3)));
+        stack.set(WindowId::new(2));
+        assert_eq!(stack.current(), Some(WindowId::new(2)));
         assert_eq!(stack.len(), 3);
     }
 
     #[test]
     fn focus_prunes_dead_ids() {
-        let mut stack = FocusStack::new(vec![9, 1]);
-        stack.prune(|id| id != 9);
-        assert_eq!(stack.current(), Some(1));
+        let mut stack = FocusStack::new(vec![WindowId::new(9), WindowId::new(1)]);
+        stack.prune(|id| id != WindowId::new(9));
+        assert_eq!(stack.current(), Some(WindowId::new(1)));
         assert_eq!(stack.len(), 1);
     }
 
     #[test]
     fn cycle_wraps_both_directions() {
-        let stack = FocusStack::new(vec![1, 2, 3]);
-        assert_eq!(stack.cycle(1), Some(2));
-        assert_eq!(stack.cycle(-1), Some(3));
+        let stack = FocusStack::new(vec![WindowId::new(1), WindowId::new(2), WindowId::new(3)]);
+        assert_eq!(stack.cycle(1), Some(WindowId::new(2)));
+        assert_eq!(stack.cycle(-1), Some(WindowId::new(3)));
     }
 
     #[test]

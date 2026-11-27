@@ -2,7 +2,7 @@
 name = "r0wm"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.87"
+rust-version = "1.88"
 license = "GPL-3.0-or-later"
 description = "以 g0wm 为对标基线的 Rust 版 Wayland 合成器，自带 scroll 布局"
 repository = "https://github.com/cirno99/r0wm"

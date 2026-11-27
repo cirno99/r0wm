@@ -14,10 +14,10 @@ use smithay::{
     },
     input::SeatHandler,
     input::{
-        Seat,
+        Seat, SeatState,
         dnd::{DnDGrab, DndGrabHandler, GrabType, Source},
         keyboard::FilterResult,
-        pointer::{Focus, GrabStartData as PointerGrabStartData},
+        pointer::{CursorImageStatus, Focus, GrabStartData as PointerGrabStartData},
     },
     output::Output,
     reexports::{
@@ -25,10 +25,10 @@ use smithay::{
         wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{
             Client, Resource,
-            protocol::{wl_buffer, wl_output, wl_seat, wl_surface::WlSurface},
+            protocol::{wl_buffer, wl_output::WlOutput, wl_seat, wl_surface::WlSurface},
         },
     },
-    utils::{Logical, Rectangle, Serial},
+    utils::{Logical, Point, Rectangle, Serial},
     wayland::{
         buffer::BufferHandler,
         compositor::{
@@ -41,6 +41,7 @@ use smithay::{
             InputMethodHandler, InputMethodSeat, PopupSurface as InputMethodPopupSurface,
         },
         output::OutputHandler,
+        pointer_constraints::PointerConstraintsHandler,
         selection::{
             SelectionHandler, SelectionSource, SelectionTarget,
             data_device::{
@@ -75,11 +76,9 @@ use smithay::{
 #[cfg(any(feature = "winit", feature = "udev"))]
 use smithay::backend::renderer::ImportDma;
 
-use super::{
-    focus::KeyboardFocusTarget,
-    grabs::{MoveSurfaceGrab, ResizeSurfaceGrab},
-    state::{ClientState, State},
-};
+use super::focus::KeyboardFocusTarget;
+use super::grabs::{MoveSurfaceGrab, ResizeSurfaceGrab};
+use super::state::{ClientState, State, X11Selection};
 use crate::shell::Layer;
 
 #[cfg(feature = "xwayland")]
@@ -143,7 +142,10 @@ impl CompositorHandler for State {
         if let Some(state) = client.get_data::<XWaylandClientData>() {
             return &state.compositor_state;
         }
-        &client.get_data::<ClientState>().unwrap().compositor_state
+        &client
+            .get_data::<ClientState>()
+            .expect("合成器在客户端创建时插入了 ClientState")
+            .compositor_state
     }
 
     fn commit(&mut self, surface: &WlSurface) {
@@ -211,7 +213,7 @@ impl XdgShellHandler for State {
         let window = Window::new_wayland_window(surface);
         let (layer, tag, output) = self.default_placement();
         let id = self.shell.add(window, layer, tag, &output);
-        tracing::info!(id, ?layer, %output, "新顶层窗口");
+        tracing::info!(%id, ?layer, %output, "新顶层窗口");
 
         // 初始 configure 必须发出去，客户端才会提交 buffer。
         // 真实几何（平铺尺寸或浮动位置）等首帧知道尺寸后再定。
@@ -356,11 +358,7 @@ impl XdgShellHandler for State {
         surface.send_configure();
     }
 
-    fn fullscreen_request(
-        &mut self,
-        surface: ToplevelSurface,
-        _output: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
-    ) {
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
         let wl_surface = surface.wl_surface().clone();
         if let Some(id) = self.shell.id_of_surface(&wl_surface) {
             // 进入全屏层：窗口占满输出，bar 自动隐藏。
@@ -403,7 +401,7 @@ impl XdgShellHandler for State {
         _surface: ToplevelSurface,
         _seat: wl_seat::WlSeat,
         _serial: Serial,
-        _location: smithay::utils::Point<i32, smithay::utils::Logical>,
+        _location: Point<i32, Logical>,
     ) {
         // 窗口菜单随 bar/runner 一起在 M4 之后做。
     }
@@ -417,7 +415,7 @@ impl XdgShellHandler for State {
             self.space.unmap_elem(&window);
         }
         self.shell.remove_by_id(id);
-        tracing::info!(id, "顶层窗口关闭");
+        tracing::info!(%id, "顶层窗口关闭");
         self.arrange();
     }
 
@@ -443,15 +441,11 @@ impl SeatHandler for State {
     type PointerFocus = WlSurface;
     type TouchFocus = WlSurface;
 
-    fn seat_state(&mut self) -> &mut smithay::input::SeatState<Self> {
+    fn seat_state(&mut self) -> &mut SeatState<Self> {
         &mut self.seat_state
     }
 
-    fn cursor_image(
-        &mut self,
-        _seat: &Seat<Self>,
-        image: smithay::input::pointer::CursorImageStatus,
-    ) {
+    fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
         // 命名光标要按输出的缩放挑尺寸；自绘光标的热点在渲染时再取。
         let scale = self
             .output
@@ -474,7 +468,7 @@ impl SeatHandler for State {
     }
 }
 
-impl smithay::wayland::pointer_constraints::PointerConstraintsHandler for State {}
+impl PointerConstraintsHandler for State {}
 
 /// 固定协商服务端装饰：标题条由合成器自绘（基线行为），客户端不再画 CSD 标题栏。
 impl XdgDecorationHandler for State {
@@ -535,7 +529,7 @@ impl WlrLayerShellHandler for State {
     fn new_layer_surface(
         &mut self,
         surface: WlrLayerSurface,
-        output: Option<wl_output::WlOutput>,
+        output: Option<WlOutput>,
         _layer: WlrLayer,
         namespace: String,
     ) {
@@ -714,7 +708,7 @@ impl VirtualKeyboardHandler for State {
 }
 
 impl SelectionHandler for State {
-    type SelectionUserData = crate::compositor::state::X11Selection;
+    type SelectionUserData = X11Selection;
 
     /// Wayland 客户端接管了选区，同步告诉 XWayland，让 X11 程序也能贴。
     fn new_selection(
@@ -818,7 +812,7 @@ impl State {
             states
                 .data_map
                 .get::<XdgToplevelSurfaceData>()
-                .unwrap()
+                .expect("XDG toplevel 数据由 smithay 在 surface 创建时插入")
                 .lock()
                 .unwrap()
                 .initial_configure_sent
@@ -839,7 +833,7 @@ impl State {
         if entry.placed {
             return;
         }
-        tracing::debug!(id, layer = ?entry.layer, "窗口首帧就位");
+        tracing::debug!(%id, layer = ?entry.layer, "窗口首帧就位");
         if entry.layer == Layer::Floating {
             self.place_floating(id);
         } else if let Some(entry) = self.shell.find_mut(id) {
@@ -898,7 +892,7 @@ impl State {
             return;
         };
 
-        let mut target: Rectangle<i32, smithay::utils::Logical> = output_geo;
+        let mut target: Rectangle<i32, Logical> = output_geo;
         let window = entry.map(|entry| entry.window.clone());
 
         if let Some(window) = window {

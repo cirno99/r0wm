@@ -4,7 +4,7 @@
 //! （列内就是 tab 组，只有水平一条滚动轴）。滚动规则见 `CONTEXT.md`
 //! 「行偏移」：最小滚动、贴边对齐。
 
-use super::{Direction, Fraction, Rect, TitleSlice};
+use super::{Direction, Fraction, Rect, ResizeEdges, TitleSlice};
 
 /// 一列：宽度比例 + 一个 tab 组。
 #[derive(Debug, Clone, PartialEq)]
@@ -116,7 +116,7 @@ impl Row {
     }
 
     /// 拖动列边缘时调整列宽。scroll 的列是整行高，纵向缩放无意义。
-    pub fn resize(&mut self, id: u64, area: Rect, edges: super::ResizeEdges, dx: f64) -> bool {
+    pub fn resize(&mut self, id: u64, area: Rect, edges: ResizeEdges, dx: f64) -> bool {
         if area.width <= 0 || (!edges.left && !edges.right) {
             return false;
         }
@@ -522,7 +522,7 @@ mod tests {
         assert!(row.resize(
             1,
             area(),
-            crate::layout::ResizeEdges {
+            ResizeEdges {
                 right: true,
                 ..Default::default()
             },

@@ -39,10 +39,9 @@ use smithay::{
     wayland::{Dispatch2, GlobalDispatch2, shm::with_buffer_contents_mut},
 };
 
-use crate::{
-    compositor::State,
-    ui::{OverlayElement, cursor::CursorRenderElement},
-};
+use crate::compositor::State;
+use crate::ui::OverlayElement;
+use crate::ui::cursor::CursorRenderElement;
 
 /// 与两个后端保持一致的背景色。
 const CLEAR_COLOR: [f32; 4] = [0.1, 0.1, 0.12, 1.0];
@@ -297,7 +296,7 @@ fn copy_frame(
         {
             return Err(CopyFailure::Invalid);
         }
-        // 安全：`ptr`/`len` 是池的有效映射，`offset` 与 `needed` 已校验在范围内；
+        // SAFETY: `ptr`/`len` 是池的有效映射，`offset` 与 `needed` 已校验在范围内；
         // 写入发生在客户端请求 copy 期间，池由合成器独占访问。
         let dst = unsafe { std::slice::from_raw_parts_mut(ptr.add(offset), len - offset) };
         capture_pixels(state, output, region, overlay_cursor, dst, stride)
@@ -329,7 +328,7 @@ fn copy_frame(
     let elapsed = state.start_time.elapsed();
     frame.ready(
         (elapsed.as_secs() >> 32) as u32,
-        (elapsed.as_secs() & 0xFFFF_FFFF) as u32,
+        (elapsed.as_secs() & 0xffff_ffff) as u32,
         elapsed.subsec_nanos(),
     );
 }

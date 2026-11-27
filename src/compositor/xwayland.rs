@@ -6,41 +6,30 @@
 
 use std::process::Stdio;
 
-use super::{
-    focus::KeyboardFocusTarget,
-    grabs::{MoveSurfaceGrab, ResizeSurfaceGrab},
-    state::{State, X11Selection},
-};
+use super::focus::KeyboardFocusTarget;
+use super::grabs::{MoveSurfaceGrab, ResizeSurfaceGrab};
+use super::state::{State, X11Selection};
 use crate::shell::WindowId;
-use smithay::{
-    desktop::Window,
-    input::pointer::Focus,
-    reexports::{
-        calloop::EventLoop,
-        wayland_protocols::xdg::shell::server::xdg_toplevel,
-        wayland_server::{DisplayHandle, protocol::wl_surface::WlSurface},
-    },
-    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size},
-    wayland::{
-        selection::{
-            SelectionTarget,
-            data_device::{
-                clear_data_device_selection, current_data_device_selection_userdata,
-                request_data_device_client_selection, set_data_device_selection,
-            },
-            primary_selection::{
-                clear_primary_selection, current_primary_selection_userdata,
-                request_primary_client_selection, set_primary_selection,
-            },
-        },
-        xwayland_keyboard_grab::XWaylandKeyboardGrabHandler,
-        xwayland_shell::{XWaylandShellHandler, XWaylandShellState},
-    },
-    xwayland::{
-        X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler,
-        xwm::{ResizeEdge, WmWindowProperty, XwmId},
-    },
+use smithay::desktop::Window;
+use smithay::input::pointer::Focus;
+use smithay::reexports::calloop::EventLoop;
+use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
+use smithay::reexports::wayland_server::DisplayHandle;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size};
+use smithay::wayland::selection::SelectionTarget;
+use smithay::wayland::selection::data_device::{
+    clear_data_device_selection, current_data_device_selection_userdata,
+    request_data_device_client_selection, set_data_device_selection,
 };
+use smithay::wayland::selection::primary_selection::{
+    clear_primary_selection, current_primary_selection_userdata, request_primary_client_selection,
+    set_primary_selection,
+};
+use smithay::wayland::xwayland_keyboard_grab::XWaylandKeyboardGrabHandler;
+use smithay::wayland::xwayland_shell::{XWaylandShellHandler, XWaylandShellState};
+use smithay::xwayland::xwm::{Reorder, ResizeEdge, WmWindowProperty, XwmId};
+use smithay::xwayland::{X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler};
 
 /// 在事件循环里启动 XWayland。返回 display number，失败时 `None`。
 ///
@@ -65,7 +54,7 @@ pub fn start(event_loop: &mut EventLoop<'static, State>, dh: &DisplayHandle) -> 
     };
 
     let display_number = xwayland.display_number();
-    // 2024 edition 里 set_var 是 unsafe：这里发生在合成器启动早期，
+    // SAFETY: 2024 edition 里 set_var 是 unsafe：这里发生在合成器启动早期，
     // 还没有拉起可能并发读取环境的线程。
     unsafe {
         std::env::set_var("DISPLAY", format!(":{display_number}"));
@@ -107,7 +96,6 @@ pub fn start(event_loop: &mut EventLoop<'static, State>, dh: &DisplayHandle) -> 
 }
 
 /// 按 X11 window id 找已经接管的窗口。
-
 fn find_managed_id(state: &State, surface: &X11Surface) -> Option<WindowId> {
     state
         .shell
@@ -150,9 +138,9 @@ impl State {
             entry.app_id = Some(surface.class()).filter(|class| !class.is_empty());
         }
         if let Err(err) = surface.set_mapped(true) {
-            tracing::warn!(id, "映射 X11 窗口失败：{err}");
+            tracing::warn!(%id, "映射 X11 窗口失败：{err}");
         }
-        tracing::info!(id, %output, "新 X11 顶层窗口");
+        tracing::info!(%id, %output, "新 X11 顶层窗口");
         self.arrange();
     }
 
@@ -240,7 +228,7 @@ impl XwmHandler for State {
         y: Option<i32>,
         w: Option<u32>,
         h: Option<u32>,
-        _reorder: Option<smithay::xwayland::xwm::Reorder>,
+        _reorder: Option<Reorder>,
     ) {
         if find_managed_id(self, &window).is_some() {
             // 平铺窗口的几何由布局决定；浮动窗口也先按 r0wm 自己的位置走。
@@ -459,6 +447,6 @@ impl XWaylandKeyboardGrabHandler for State {
                         .cloned()
                 })
             })?;
-        Some(KeyboardFocusTarget::X11(x11))
+        Some(KeyboardFocusTarget::X11(Box::new(x11)))
     }
 }

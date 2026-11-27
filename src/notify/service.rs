@@ -7,20 +7,15 @@
 //! 总线不可用（或名字已被 mako/dunst 之类占用）时只告警并退出线程，合成器
 //! 照常运行，只是没有通知（基线同样把 D-Bus 失败当作非致命）。
 
-use std::{
-    collections::HashMap,
-    sync::{
-        Arc, Mutex,
-        mpsc::{self, RecvTimeoutError},
-    },
-    thread,
-    time::{Duration, Instant},
-};
+use std::collections::HashMap;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
-use zbus::{
-    blocking::{Connection, connection::Builder},
-    zvariant::{Array, OwnedValue, Structure},
-};
+use zbus::blocking::Connection;
+use zbus::blocking::connection::Builder;
+use zbus::zvariant::{Array, OwnedValue, Structure};
 
 use super::{ACT_MAX, Action, ICON_SIZE, Icon, Incoming, Snapshot, Store, Urgency};
 
@@ -372,7 +367,7 @@ fn parse_incoming(
     };
 
     // actions 是 (key, label, key, label, ...) 的扁平列表。
-    for pair in actions.chunks_exact(2) {
+    for pair in actions.as_chunks::<2>().0 {
         let (key, label) = (&pair[0], &pair[1]);
         if key == "default" {
             incoming.has_default = true;

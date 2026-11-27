@@ -3,11 +3,9 @@
 //! 对标基线 `src/runner.c` 的 `runnerbuildapps()` / `runnerbuildcache()`：
 //! 启动提示时扫一遍并缓存，之后每次按键只过滤内存里的数组。
 
-use std::{
-    collections::HashSet,
-    env,
-    path::{Path, PathBuf},
-};
+use std::collections::HashSet;
+use std::env;
+use std::path::{Path, PathBuf};
 
 /// 一条 `.desktop` 应用。
 #[derive(Debug, Clone, PartialEq, Eq)]

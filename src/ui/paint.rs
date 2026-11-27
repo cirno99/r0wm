@@ -204,7 +204,7 @@ impl Pixmap {
     pub fn to_ppm(&self) -> Vec<u8> {
         let mut out = format!("P6\n{} {}\n255\n", self.width, self.height).into_bytes();
         out.reserve((self.width * self.height * 3) as usize);
-        for px in self.data.chunks_exact(4) {
+        for px in self.data.as_chunks::<4>().0 {
             out.extend_from_slice(&[px[2], px[1], px[0]]);
         }
         out
@@ -225,7 +225,7 @@ impl Pixmap {
     /// 用底色铺满整张画布；复用的位图每次重建前先清屏。
     pub fn clear(&mut self, bg: [u8; 3]) {
         let pixel = [bg[2], bg[1], bg[0], 0xff];
-        for px in self.data.chunks_exact_mut(4) {
+        for px in self.data.as_chunks_mut::<4>().0 {
             px.copy_from_slice(&pixel);
         }
     }

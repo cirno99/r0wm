@@ -1,0 +1,8 @@
+# 对齐 Google Rust Style Guide 的格式化约定。
+# 项目使用 nightly 工具链，因此可以使用 unstable 的 rustfmt 选项。
+
+max_width = 100
+# 「一个 use 只导入一个模块」，对应指南里的 imports_granularity = Module。
+imports_granularity = "Module"
+hex_literal_case = "Lower"
+format_macro_matchers = true

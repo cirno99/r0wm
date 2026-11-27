@@ -9,29 +9,25 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use smithay::{
-    backend::{
-        renderer::{ImportDma, ImportMemWl, damage::OutputDamageTracker, gles::GlesRenderer},
-        winit::{self, WinitEvent, WinitGraphicsBackend},
-    },
-    desktop::space::render_output,
-    input::pointer::CursorImageStatus,
-    output::{Mode, Output, PhysicalProperties, Scale as OutputScale, Subpixel},
-    reexports::{
-        calloop::EventLoop,
-        wayland_protocols::wp::presentation_time::server::wp_presentation_feedback,
-        wayland_server::Display, winit::window::WindowAttributes,
-    },
-    utils::{IsAlive, Monotonic, Rectangle, Scale, Time, Transform},
-    wayland::presentation::Refresh,
-};
+use smithay::backend::renderer::damage::OutputDamageTracker;
+use smithay::backend::renderer::gles::GlesRenderer;
+use smithay::backend::renderer::{ImportDma, ImportMemWl};
+use smithay::backend::winit::{self, WinitEvent, WinitGraphicsBackend};
+use smithay::desktop::space::render_output;
+use smithay::input::pointer::CursorImageStatus;
+use smithay::output::{Mode, Output, PhysicalProperties, Scale as OutputScale, Subpixel};
+use smithay::reexports::calloop::EventLoop;
+use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
+use smithay::reexports::wayland_server::Display;
+use smithay::reexports::winit::window::WindowAttributes;
+use smithay::utils::{IsAlive, Monotonic, Rectangle, Scale, Time, Transform};
+use smithay::wayland::presentation::Refresh;
 
-use crate::{
-    cli::Options,
-    compositor::{State, init_status_reader, run_autostart},
-    config::Config,
-    ui::{OverlayElement, cursor::CursorRenderElement},
-};
+use crate::cli::Options;
+use crate::compositor::{State, init_status_reader, run_autostart};
+use crate::config::Config;
+use crate::ui::OverlayElement;
+use crate::ui::cursor::CursorRenderElement;
 
 /// 背景色：深灰，和基线 bar 的配色接近。
 const CLEAR_COLOR: [f32; 4] = [0.1, 0.1, 0.12, 1.0];
@@ -58,7 +54,7 @@ pub fn run(options: Options) -> Result<()> {
     init_status_reader(&mut event_loop);
 
     // 子进程通过这个变量连到 r0wm，而不是宿主合成器。
-    // 安全：单线程启动阶段设置，事件循环尚未并发读取环境变量。
+    // SAFETY: 单线程启动阶段设置，事件循环尚未并发读取环境变量。
     unsafe {
         std::env::set_var("WAYLAND_DISPLAY", &state.socket_name);
     }
@@ -230,16 +226,15 @@ fn redraw(state: &mut State) {
                     .into_iter()
                     .map(OverlayElement::Bar),
             );
-            if let Some(output_geo) = state.space.output_geometry(&output) {
-                if let Some(bar) = state.bar_for(&output)
-                    && state.bar_visible(&output.name())
-                {
-                    overlay.extend(
-                        bar.elements(renderer, output_geo)
-                            .into_iter()
-                            .map(OverlayElement::Bar),
-                    );
-                }
+            if let Some(output_geo) = state.space.output_geometry(&output)
+                && let Some(bar) = state.bar_for(&output)
+                && state.bar_visible(&output.name())
+            {
+                overlay.extend(
+                    bar.elements(renderer, output_geo)
+                        .into_iter()
+                        .map(OverlayElement::Bar),
+                );
             }
             // 只画归属于本输出的窗口：跨在输出边界上的列不会被画到邻屏，
             // 但在本输出上该可见的部分仍然保留。

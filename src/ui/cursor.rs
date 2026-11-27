@@ -6,25 +6,21 @@
 //!
 //! 命名光标和客户端自绘光标（`wl_pointer.set_cursor`）都走这里的渲染元素。
 
-use std::{collections::HashMap, fs};
+use std::collections::HashMap;
+use std::fs;
 
-use smithay::{
-    backend::{
-        allocator::Fourcc,
-        renderer::{
-            ImportAll, ImportMem, Renderer, Texture,
-            element::{
-                Kind,
-                memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
-                surface::WaylandSurfaceRenderElement,
-            },
-        },
-    },
-    input::pointer::CursorImageStatus,
-    render_elements,
-    utils::{Logical, Physical, Point, Scale, Transform},
+use smithay::backend::allocator::Fourcc;
+use smithay::backend::renderer::element::Kind;
+use smithay::backend::renderer::element::memory::{
+    MemoryRenderBuffer, MemoryRenderBufferRenderElement,
 };
-use xcursor::{CursorTheme, parser::Image};
+use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
+use smithay::backend::renderer::{ImportAll, ImportMem, Renderer, Texture};
+use smithay::input::pointer::{CursorImageStatus, CursorImageSurfaceData};
+use smithay::render_elements;
+use smithay::utils::{Logical, Physical, Point, Scale, Transform};
+use xcursor::CursorTheme;
+use xcursor::parser::Image;
 
 /// 主题缺失时的兜底光标：64×64 ARGB8888，热点在左上角。
 const FALLBACK_CURSOR: &[u8] = include_bytes!("../../assets/cursor.rgba");
@@ -88,10 +84,10 @@ impl PointerElement {
         if let CursorImageStatus::Named(icon) = &status {
             let scale = scale.max(1);
             let key = format!("{}@{scale}", icon.name());
-            if !self.cache.contains_key(&key) {
-                if let Some(entry) = self.load_icon(icon.name(), scale) {
-                    self.cache.insert(key.clone(), entry);
-                }
+            if !self.cache.contains_key(&key)
+                && let Some(entry) = self.load_icon(icon.name(), scale)
+            {
+                self.cache.insert(key.clone(), entry);
             }
             self.named = self.cache.get(&key).cloned();
         }
@@ -105,7 +101,7 @@ impl PointerElement {
                 smithay::wayland::compositor::with_states(surface, |states| {
                     states
                         .data_map
-                        .get::<smithay::input::pointer::CursorImageSurfaceData>()
+                        .get::<CursorImageSurfaceData>()
                         .map(|data| data.lock().unwrap().hotspot)
                         .unwrap_or_default()
                 })

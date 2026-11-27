@@ -7,17 +7,13 @@
 
 use std::borrow::Cow;
 
-use smithay::{
-    backend::input::{InputTime, KeyState},
-    desktop::PopupKind,
-    input::{
-        Seat,
-        keyboard::{KeyboardTarget, KeysymHandle, ModifiersState},
-    },
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{IsAlive, Serial},
-    wayland::seat::WaylandFocus,
-};
+use smithay::backend::input::{InputTime, KeyState};
+use smithay::desktop::PopupKind;
+use smithay::input::Seat;
+use smithay::input::keyboard::{KeyboardTarget, KeysymHandle, ModifiersState};
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::utils::{IsAlive, Serial};
+use smithay::wayland::seat::WaylandFocus;
 
 #[cfg(feature = "xwayland")]
 use smithay::xwayland::X11Surface;
@@ -27,8 +23,9 @@ use super::state::State;
 #[derive(Debug, Clone, PartialEq)]
 pub enum KeyboardFocusTarget {
     Wayland(WlSurface),
+    /// X11 窗口。`X11Surface` 比 `WlSurface` 大一个数量级，装箱避免枚举整块变大。
     #[cfg(feature = "xwayland")]
-    X11(X11Surface),
+    X11(Box<X11Surface>),
 }
 
 impl KeyboardFocusTarget {
@@ -68,6 +65,8 @@ impl From<PopupKind> for KeyboardFocusTarget {
     }
 }
 
+// Smithay 的 popup grab 构造器要求 `Into<WlSurface>`，这里只能取表面的回退
+// 实现；X11 窗口尚未关联 wl_surface 属于编程错误，用 panic 暴露。
 impl From<KeyboardFocusTarget> for WlSurface {
     fn from(target: KeyboardFocusTarget) -> Self {
         target
@@ -87,7 +86,7 @@ impl KeyboardTarget<State> for KeyboardFocusTarget {
         match self {
             Self::Wayland(surface) => KeyboardTarget::enter(surface, seat, data, keys, serial),
             #[cfg(feature = "xwayland")]
-            Self::X11(surface) => KeyboardTarget::enter(surface, seat, data, keys, serial),
+            Self::X11(surface) => KeyboardTarget::enter(surface.as_ref(), seat, data, keys, serial),
         }
     }
 
@@ -95,7 +94,7 @@ impl KeyboardTarget<State> for KeyboardFocusTarget {
         match self {
             Self::Wayland(surface) => KeyboardTarget::leave(surface, seat, data, serial),
             #[cfg(feature = "xwayland")]
-            Self::X11(surface) => KeyboardTarget::leave(surface, seat, data, serial),
+            Self::X11(surface) => KeyboardTarget::leave(surface.as_ref(), seat, data, serial),
         }
     }
 
@@ -114,7 +113,7 @@ impl KeyboardTarget<State> for KeyboardFocusTarget {
             }
             #[cfg(feature = "xwayland")]
             Self::X11(surface) => {
-                KeyboardTarget::key(surface, seat, data, key, state, serial, time)
+                KeyboardTarget::key(surface.as_ref(), seat, data, key, state, serial, time)
             }
         }
     }
@@ -131,7 +130,9 @@ impl KeyboardTarget<State> for KeyboardFocusTarget {
                 KeyboardTarget::modifiers(surface, seat, data, modifiers, serial)
             }
             #[cfg(feature = "xwayland")]
-            Self::X11(surface) => KeyboardTarget::modifiers(surface, seat, data, modifiers, serial),
+            Self::X11(surface) => {
+                KeyboardTarget::modifiers(surface.as_ref(), seat, data, modifiers, serial)
+            }
         }
     }
 }

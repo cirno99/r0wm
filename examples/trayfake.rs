@@ -11,12 +11,12 @@
 //! '
 //! ```
 
-use std::{collections::HashMap, thread, time::Duration};
+use std::collections::HashMap;
+use std::thread;
+use std::time::Duration;
 
-use zbus::{
-    blocking::connection::Builder,
-    zvariant::{ObjectPath, OwnedValue, Structure, Value},
-};
+use zbus::blocking::connection::Builder;
+use zbus::zvariant::{ObjectPath, OwnedValue, Structure, Value};
 
 const NAME: &str = "org.example.TrayFake";
 const ITEM_PATH: &str = "/StatusNotifierItem";

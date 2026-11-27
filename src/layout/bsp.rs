@@ -8,7 +8,7 @@
 //! 叶子深度交替（根水平、下一层垂直……），不依赖屏幕尺寸，因此布局层仍然只吃
 //! 目标矩形、不碰合成器。
 
-use super::{Direction, Fraction, Rect};
+use super::{Direction, Fraction, Rect, ResizeEdges};
 
 /// 分割方向。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,14 +161,7 @@ impl Tree {
     ///
     /// `dx`/`dy` 是本次事件的增量（不是相对按下点的总量），由合成器侧的
     /// grab 负责差分；这样多次 motion 不会重复累加。
-    pub fn resize(
-        &mut self,
-        id: u64,
-        area: Rect,
-        edges: super::ResizeEdges,
-        dx: f64,
-        dy: f64,
-    ) -> bool {
+    pub fn resize(&mut self, id: u64, area: Rect, edges: ResizeEdges, dx: f64, dy: f64) -> bool {
         let Some(root) = self.root.as_mut() else {
             return false;
         };
@@ -206,7 +199,7 @@ fn resize_node(
     node: &mut Node,
     rect: Rect,
     target: u64,
-    edges: super::ResizeEdges,
+    edges: ResizeEdges,
     dx: f64,
     dy: f64,
 ) -> bool {
@@ -659,7 +652,7 @@ mod tests {
         assert!(tree.resize(
             1,
             area(),
-            crate::layout::ResizeEdges {
+            ResizeEdges {
                 right: true,
                 ..Default::default()
             },

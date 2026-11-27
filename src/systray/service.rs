@@ -14,21 +14,18 @@
 //! 失败一律非致命：没有会话总线、名字被别的宿主占用、item 不响应属性查询，
 //! 都只记日志并继续，合成器照常运行。
 
-use std::{
-    collections::HashMap,
-    path::Path,
-    sync::{Arc, Mutex, mpsc},
-    thread,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use zbus::{
-    MatchRule,
-    blocking::{Connection, MessageIterator, connection::Builder},
-    message::{Header, Type},
-    names::BusName,
-    zvariant::{OwnedObjectPath, OwnedValue, Value},
-};
+use zbus::MatchRule;
+use zbus::blocking::connection::Builder;
+use zbus::blocking::{Connection, MessageIterator};
+use zbus::message::{Header, Type};
+use zbus::names::BusName;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use super::{
     DBUSMENU_IFACE, ItemView, MENU_ITEMS_MAX, MenuItem, SNI_HOST_NAME, SNI_HOST_PATH, SNI_IFACE,
@@ -339,7 +336,7 @@ impl Service {
         }
         // 规范给的是网络字节序的 ARGB32，这里换成未预乘的 RGBA。
         let mut rgba = Vec::with_capacity(data.len());
-        for pixel in data.chunks_exact(4) {
+        for pixel in data.as_chunks::<4>().0 {
             rgba.extend_from_slice(&[pixel[1], pixel[2], pixel[3], pixel[0]]);
         }
         Some(icon::shrink(

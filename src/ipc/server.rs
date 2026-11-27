@@ -6,27 +6,22 @@
 //! 请求处理本身在 [`State`] 上（`impl State` 在本文件下半部分）：
 //! 命令走同一个动作表，查询读 `Shell`/`Space`，订阅把事件编码成 JSON 行。
 
-use std::{
-    io::{ErrorKind, Read, Write},
-    os::unix::{
-        fs::PermissionsExt,
-        net::{UnixListener, UnixStream},
-    },
-    path::{Path, PathBuf},
-};
+use std::io::{ErrorKind, Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde_json::json;
+use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{
-    EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken, generic::Generic,
+    EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
 };
 
-use crate::{
-    action::Action,
-    compositor::State,
-    ipc::{Event, PROTOCOL_VERSION, Query, Request, Topic, socket_path_in},
-    shell::Layer,
-};
+use crate::action::Action;
+use crate::compositor::State;
+use crate::ipc::{Event, PROTOCOL_VERSION, Query, Request, Topic, socket_path_in};
+use crate::shell::{Layer, WindowId};
 
 /// 单行请求的上限；超过就当作协议错误断开。
 const MAX_REQUEST_LINE: usize = 8 * 1024;
@@ -474,7 +469,12 @@ impl State {
         );
 
         // 初始快照：订阅者不必再发查询就能画出一帧。
-        ipc.send_to(id, &Event::Focus { window: focus });
+        ipc.send_to(
+            id,
+            &Event::Focus {
+                window: focus.map(WindowId::get),
+            },
+        );
         ipc.send_to(
             id,
             &Event::Tag {
@@ -499,7 +499,7 @@ impl State {
                         let location = self.space.element_location(&entry.window);
                         let size = entry.window.geometry().size;
                         json!({
-                            "id": entry.id,
+                            "id": entry.id.get(),
                             "title": entry.title,
                             "app_id": entry.app_id,
                             "tags": entry.tags,
@@ -574,7 +574,7 @@ impl State {
                 json!({
                     "ok": true,
                     "query": "focused",
-                    "data": {"window": focus, "tag": self.shell.focused_tag(&output)},
+                    "data": {"window": focus.map(WindowId::get), "tag": self.shell.focused_tag(&output)},
                 })
             }
         }

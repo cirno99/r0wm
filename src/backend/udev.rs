@@ -11,63 +11,52 @@
 //! 渲染资源（EGL 渲染器、[`DrmOutputManager`]）放在 [`UdevData`] 里而不是闭包里：
 //! dmabuf 导入回调与每个输出的渲染都要拿到渲染器，它只能从 `State` 里取。
 
-use std::{
-    collections::HashMap,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use smithay::{
-    backend::{
-        allocator::{
-            Fourcc,
-            gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
-        },
-        drm::{
-            DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata, DrmNode,
-            compositor::{FrameError, FrameFlags, RenderFrameError},
-            exporter::gbm::GbmFramebufferExporter,
-            output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements},
-        },
-        egl::{EGLContext, EGLDevice, EGLDisplay},
-        libinput::{LibinputInputBackend, LibinputSessionInterface},
-        renderer::{
-            ImportDma, ImportMemWl, element::surface::WaylandSurfaceRenderElement,
-            gles::GlesRenderer,
-        },
-        session::{Event as SessionEvent, Session, libseat::LibSeatSession},
-        udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
-    },
-    desktop::{
-        Window,
-        space::{SpaceRenderElements, space_render_elements},
-        utils::OutputPresentationFeedback,
-    },
-    output::{Mode as WlMode, Output, PhysicalProperties, Subpixel},
-    reexports::{
-        calloop::{
-            EventLoop, LoopHandle, RegistrationToken,
-            timer::{TimeoutAction, Timer},
-        },
-        drm::control::{ModeTypeFlags, connector, crtc},
-        input::Libinput,
-        rustix::fs::OFlags,
-        wayland_protocols::wp::presentation_time::server::wp_presentation_feedback,
-        wayland_server::Display,
-    },
-    render_elements,
-    utils::{DeviceFd, IsAlive, Logical, Monotonic, Physical, Point, Rectangle, Scale, Time},
-    wayland::{dmabuf::DmabufFeedbackBuilder, presentation::Refresh},
+use smithay::backend::allocator::Fourcc;
+use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
+use smithay::backend::drm::compositor::{FrameError, FrameFlags, RenderFrameError};
+use smithay::backend::drm::exporter::gbm::GbmFramebufferExporter;
+use smithay::backend::drm::output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements};
+use smithay::backend::drm::{
+    DrmDevice, DrmDeviceFd, DrmError, DrmEvent, DrmEventMetadata, DrmEventTime, DrmNode,
 };
+use smithay::backend::egl::{EGLContext, EGLDevice, EGLDisplay};
+use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
+use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
+use smithay::backend::renderer::gles::GlesRenderer;
+use smithay::backend::renderer::{ImportDma, ImportMemWl};
+use smithay::backend::session::libseat::LibSeatSession;
+use smithay::backend::session::{Event as SessionEvent, Session};
+use smithay::backend::udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu};
+use smithay::desktop::Window;
+use smithay::desktop::space::{SpaceRenderElements, space_render_elements};
+use smithay::desktop::utils::OutputPresentationFeedback;
+use smithay::input::pointer::CursorImageStatus;
+use smithay::output::{Mode as WlMode, Output, PhysicalProperties, Subpixel};
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay::reexports::calloop::{EventLoop, LoopHandle, RegistrationToken};
+use smithay::reexports::drm::control::{ModeTypeFlags, connector, crtc};
+use smithay::reexports::input::Libinput;
+use smithay::reexports::rustix::fs::OFlags;
+use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
+use smithay::reexports::wayland_server::Display;
+use smithay::render_elements;
+use smithay::utils::{
+    DeviceFd, IsAlive, Logical, Monotonic, Physical, Point, Rectangle, Scale, Time,
+};
+use smithay::wayland::dmabuf::DmabufFeedbackBuilder;
+use smithay::wayland::presentation::Refresh;
 use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
 
-use crate::{
-    cli::Options,
-    compositor::{State, init_status_reader, run_autostart},
-    config::Config,
-    ui::{OverlayElement, cursor::CursorRenderElement},
-};
+use crate::cli::Options;
+use crate::compositor::{State, init_status_reader, run_autostart};
+use crate::config::Config;
+use crate::ui::OverlayElement;
+use crate::ui::cursor::CursorRenderElement;
 
 /// 背景色：与 winit 后端保持同一个深灰。
 const CLEAR_COLOR: [f32; 4] = [0.1, 0.1, 0.12, 1.0];
@@ -226,7 +215,7 @@ pub fn run(options: Options) -> Result<()> {
     init_status_reader(&mut event_loop);
 
     // 子进程通过这个变量连到 r0wm，而不是宿主合成器。
-    // 安全：单线程启动阶段设置，事件循环尚未并发读取环境变量。
+    // SAFETY: 单线程启动阶段设置，事件循环尚未并发读取环境变量。
     unsafe {
         std::env::set_var("WAYLAND_DISPLAY", &state.socket_name);
     }
@@ -374,10 +363,10 @@ fn open_device(state: &mut State, path: &Path) -> Result<()> {
     let (drm, notifier) = DrmDevice::new(fd.clone(), true).context("初始化 DRM 设备失败")?;
     let gbm = GbmDevice::new(fd).context("初始化 GBM 设备失败")?;
 
-    // 安全：GBM 是这块 GPU 自己的缓冲区管理器，EGL 显示与它同源。
+    // SAFETY: GBM 是这块 GPU 自己的缓冲区管理器，EGL 显示与它同源。
     let egl_display = unsafe { EGLDisplay::new(gbm.clone()) }.context("创建 EGL display 失败")?;
     let context = EGLContext::new(&egl_display).context("创建 EGL context 失败")?;
-    // 安全：上下文刚从本线程创建，尚未交给其它线程使用。
+    // SAFETY: 上下文刚从本线程创建，尚未交给其它线程使用。
     let renderer = unsafe { GlesRenderer::new(context) }.context("创建 GLES 渲染器失败")?;
 
     // 渲染器能力要如实告诉协议层，否则客户端会拿 shm/dmabuf 里不支持的格式。
@@ -718,9 +707,8 @@ fn render(state: &mut State, crtc: crtc::Handle) {
     let integer_scale = output.current_scale().integer_scale().max(1) as u32;
 
     // 客户端自绘光标所依赖的 surface 销毁后要退回默认箭头，否则指针就消失了。
-    if matches!(&state.cursor_status, smithay::input::pointer::CursorImageStatus::Surface(surface) if !surface.alive())
-    {
-        let status = smithay::input::pointer::CursorImageStatus::default_named();
+    if matches!(&state.cursor_status, CursorImageStatus::Surface(surface) if !surface.alive()) {
+        let status = CursorImageStatus::default_named();
         state
             .pointer_element
             .set_status(status.clone(), integer_scale);
@@ -861,9 +849,7 @@ fn render_device(
         Err(err) => {
             if matches!(
                 &err,
-                RenderFrameError::PrepareFrame(FrameError::DrmError(
-                    smithay::backend::drm::DrmError::DeviceInactive
-                ))
+                RenderFrameError::PrepareFrame(FrameError::DrmError(DrmError::DeviceInactive))
             ) {
                 // 会话挂起：交给 `activate` 之后重新触发渲染。
                 return;
@@ -913,8 +899,8 @@ fn frame_finish(state: &mut State, crtc: crtc::Handle, metadata: &mut Option<Drm
         let time: Time<Monotonic> = metadata
             .as_ref()
             .and_then(|metadata| match metadata.time {
-                smithay::backend::drm::DrmEventTime::Monotonic(time) => Some(time),
-                smithay::backend::drm::DrmEventTime::Realtime(_) => None,
+                DrmEventTime::Monotonic(time) => Some(time),
+                DrmEventTime::Realtime(_) => None,
             })
             .map(Time::from)
             .unwrap_or_else(|| Time::from(clock));
