@@ -91,6 +91,11 @@ pub struct Painter {
     /// 上一次量过的文本与宽度：bar 的排版普遍是「先量宽、紧接着画」，
     /// 留着这一条就能省掉重复的 shaping。缩放变了就作废。
     measured: Option<(String, i32)>,
+    /// 复用同一个 shaping buffer，避免每次绘制都新建 `Buffer`。
+    buffer: Buffer,
+    /// `buffer` 里当前已经排好的文本；与 `measured` 分开是因为
+    /// `draw_text` 也可能不经过 `text_width` 直接调用。
+    shaped: Option<String>,
 }
 
 impl Painter {
@@ -104,6 +109,10 @@ impl Painter {
             Some(name) => Some(name),
             None => fonts.lock().unwrap().monospace.clone(),
         };
+        let buffer = {
+            let mut fonts = fonts.lock().unwrap();
+            Buffer::new(&mut fonts.font_system, Metrics::new(font_size, line_height))
+        };
         Self {
             font_size,
             line_height,
@@ -111,6 +120,8 @@ impl Painter {
             scale: 1.0,
             fonts,
             measured: None,
+            buffer,
+            shaped: None,
         }
     }
 
@@ -127,6 +138,7 @@ impl Painter {
     pub fn set_scale(&mut self, scale: f64) {
         if self.scale != scale {
             self.measured = None;
+            self.shaped = None;
         }
         self.scale = scale;
     }
@@ -138,8 +150,9 @@ impl Painter {
         {
             return *width;
         }
-        let buffer = self.text_buffer(text);
-        let width = buffer
+        self.shape_text(text);
+        let width = self
+            .buffer
             .layout_runs()
             .map(|run| run.line_w)
             .fold(0.0f32, f32::max);
@@ -148,21 +161,26 @@ impl Painter {
         width
     }
 
-    fn text_buffer(&mut self, text: &str) -> Buffer {
-        let mut fonts = self.fonts.lock().unwrap();
+    /// 确保复用 buffer 里排的是 `text`；同一段文本连续量宽 + 绘制只 shaping 一次。
+    fn shape_text(&mut self, text: &str) {
+        if self.shaped.as_deref() == Some(text) {
+            return;
+        }
         let px = self.font_size * self.scale as f32;
-        let mut buffer = Buffer::new(
-            &mut fonts.font_system,
-            Metrics::new(px, self.line_height * self.scale as f32),
-        );
-        buffer.set_wrap(Wrap::None);
+        let metrics = Metrics::new(px, self.line_height * self.scale as f32);
         let attrs = match self.family.as_deref() {
             Some(name) => Attrs::new().family(Family::Name(name)),
             None => Attrs::new().family(Family::Monospace),
         };
-        buffer.set_text(text, &attrs, Shaping::Advanced, None);
-        buffer.shape_until_scroll(&mut fonts.font_system, false);
-        buffer
+        {
+            let mut fonts = self.fonts.lock().unwrap();
+            self.buffer.set_metrics_and_size(metrics, None, None);
+            self.buffer.set_wrap(Wrap::None);
+            self.buffer.set_text(text, &attrs, Shaping::Advanced, None);
+            self.buffer
+                .shape_until_scroll(&mut fonts.font_system, false);
+        }
+        self.shaped = Some(text.to_owned());
     }
 
     /// 把 `text` 画到 (x, y) 起点，超出 `clip` 的像素丢弃（标题截断靠这个）。
@@ -175,12 +193,13 @@ impl Painter {
         clip: (i32, i32),
         color: Color,
     ) {
-        let mut buffer = self.text_buffer(text);
+        self.shape_text(text);
         let color = TextColor::rgba(color[0], color[1], color[2], color[3]);
         let mut fonts = self.fonts.lock().unwrap();
         let Fonts {
             font_system, cache, ..
         } = &mut *fonts;
+        let buffer = &mut self.buffer;
         // cosmic-text 的字形位图缓存没有逐项淘汰，长会话里状态文本/标题一直在变，
         // 这里给个上限，超了就整体清空（重建一次比一直涨好）。
         if cache.image_cache.len() >= GLYPH_CACHE_MAX {

@@ -228,6 +228,28 @@ impl State {
             .map(|output| output.name())
     }
 
+    /// 窗口是否归属于 `output`；判定与 [`Self::owner_output`] 一致。
+    ///
+    /// 热路径（每帧渲染、指针命中）只需要比较归属，不需要真的构造
+    /// `String`，所以平铺窗口直接比 `Shell` 里缓存的输出名。
+    pub(crate) fn window_belongs_to(&self, window: &Window, output: &str) -> bool {
+        if let Some(entry) = self
+            .shell
+            .id_of_window(window)
+            .and_then(|id| self.shell.find(id))
+            && entry.layer == Layer::Tiled
+        {
+            return entry.output == output;
+        }
+        let Some(geo) = self.space.element_geometry(window) else {
+            return false;
+        };
+        let center = geo.loc.to_f64() + geo.size.to_f64() / 2.0;
+        self.space
+            .output_under(center)
+            .any(|candidate| candidate.name() == output)
+    }
+
     /// 指针位置下、且归属于该位置所在输出的最上层窗口。
     ///
     /// 与 [`State::render_space_for_output`] 用同一套归属判定：跨在输出边界上
@@ -237,11 +259,21 @@ impl State {
         &self,
         pos: Point<f64, Logical>,
     ) -> Option<(Window, Point<i32, Logical>)> {
+        let name = self.output_at(pos)?.name();
+        self.window_under_named(pos, &name)
+    }
+
+    /// [`Self::window_under_owned`] 的已解析输出版本，供已经在热路径上
+    /// 拿到输出名的地方复用，避免重复 `output_under` 与名字分配。
+    fn window_under_named(
+        &self,
+        pos: Point<f64, Logical>,
+        name: &str,
+    ) -> Option<(Window, Point<i32, Logical>)> {
         use smithay::desktop::WindowSurfaceType;
 
-        let name = self.output_at(pos)?.name();
         for window in self.space.elements().rev() {
-            if self.owner_output(window).as_deref() != Some(name.as_str()) {
+            if !self.window_belongs_to(window, name) {
                 continue;
             }
             let Some(location) = self.space.element_location(window) else {
@@ -285,7 +317,7 @@ impl State {
         }
         // 全局 Space 的插入顺序就是 z 序（后插入的在上），照抄即可。
         for window in self.space.elements() {
-            if self.owner_output(window).as_deref() != Some(name.as_str()) {
+            if !self.window_belongs_to(window, &name) {
                 continue;
             }
             if let Some(location) = self.space.element_location(window) {
@@ -311,6 +343,7 @@ impl State {
         if let Some(output) = self.output_at(pos)
             && let Some(output_geo) = self.space.output_geometry(&output)
         {
+            let name = output.name();
             let origin = output_geo.loc.to_f64();
             let map = smithay::desktop::layer_map_for_output(&output);
             let layer_hit = |layer: WlrLayer| {
@@ -333,7 +366,7 @@ impl State {
                 }
             }
             // 窗口位于 Top 与 Bottom 层之间。
-            if let Some((window, location)) = self.window_under_owned(pos)
+            if let Some((window, location)) = self.window_under_named(pos, &name)
                 && let Some((surface, point)) =
                     window.surface_under(pos - location.to_f64(), WindowSurfaceType::ALL)
             {

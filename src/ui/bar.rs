@@ -178,6 +178,8 @@ pub struct Bar {
     /// 每个状态片段在 bar 内的物理像素区间 `[x0, x1)`。
     status_ranges: Vec<(i32, i32)>,
     buffer: Option<MemoryRenderBuffer>,
+    /// 上一次光栅化的画布；尺寸不变时复用，避免每次重建都分配整条 bar。
+    pixmap: Option<Pixmap>,
     /// 位图尺寸（物理像素）。
     buffer_size: (i32, i32),
     /// 命中区，输出内逻辑坐标。
@@ -251,6 +253,7 @@ impl Bar {
             status: Status::default(),
             status_ranges: Vec::new(),
             buffer: None,
+            pixmap: None,
             buffer_size: (0, 0),
             hits: Vec::new(),
             notify_line_width: general.notification_line_width as i32,
@@ -424,7 +427,9 @@ impl Bar {
     // ---- 光栅化 ----
 
     fn rebuild(&mut self) {
-        let Some(view) = self.view.clone() else {
+        // `rasterize` 需要 `&mut self`，先取走 view，重建完再放回去，
+        // 避免每次重建都克隆整份标题/状态/候选列表。
+        let Some(view) = self.view.take() else {
             return;
         };
         let (pixmap, hits) = self.rasterize(&view);
@@ -459,6 +464,8 @@ impl Bar {
                 Some(opaque),
             ));
         }
+        self.view = Some(view);
+        self.pixmap = Some(pixmap);
         self.buffer_size = (phys_w, phys_h);
         self.hits = hits;
     }
@@ -473,8 +480,16 @@ impl Bar {
         let line_h = (self.painter.line_height() as f64 * scale).round() as f32;
         let y_off = ((phys_h as f32 - line_h) / 2.0).round() as i32;
 
-        let mut pixmap = Pixmap::new(phys_w, phys_h, BG);
-        let mut hits = Vec::new();
+        // 尺寸没变就复用上一张画布；尺寸变化时才重新分配。
+        let mut pixmap = match self.pixmap.take() {
+            Some(mut pixmap) if pixmap.width == phys_w && pixmap.height == phys_h => {
+                pixmap.clear(BG);
+                pixmap
+            }
+            _ => Pixmap::new(phys_w, phys_h, BG),
+        };
+        let mut hits = std::mem::take(&mut self.hits);
+        hits.clear();
 
         // 左：9 个 tag。可见的用底色块，焦点 tag 用强调色。
         let mut x = pad;
@@ -518,7 +533,8 @@ impl Bar {
 
         // 右：状态文本。每段各自的前景/背景色，区间记录下来供点击命中。
         let status = Status::parse(&view.status);
-        let mut status_ranges = Vec::new();
+        let mut status_ranges = std::mem::take(&mut self.status_ranges);
+        status_ranges.clear();
         let tray_w = self.systray_width(&view.systray, scale);
         let mut right = phys_w - pad;
         if tray_w > 0 {

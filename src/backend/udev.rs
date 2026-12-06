@@ -834,13 +834,11 @@ fn render_device(
             // 回调，客户端就会停止绘制，表现为画面周期性卡住，切换焦点（触发
             // configure）才恢复。anvil 的 post_repaint 同样是无条件发送。
             let elapsed = state.start_time.elapsed();
-            for window in state
-                .space
-                .elements()
-                .filter(|window| state.space.outputs_for_element(window).contains(output))
-                .cloned()
-                .collect::<Vec<_>>()
-            {
+            let name = output.name();
+            for window in state.space.elements() {
+                if !state.window_belongs_to(window, &name) {
+                    continue;
+                }
                 window.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| {
                     Some(output.clone())
                 });

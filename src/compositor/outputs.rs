@@ -302,9 +302,12 @@ impl State {
     /// 收集这一帧的呈现回执（窗口 + layer-shell 顶层），交给后端在 vblank 后回给客户端。
     pub fn collect_presentation_feedback(&self, output: &Output) -> OutputPresentationFeedback {
         let mut feedback = OutputPresentationFeedback::new(output);
+        let name = output.name();
 
         for window in self.space.elements() {
-            if !self.space.outputs_for_element(window).contains(output) {
+            // 只给在这一帧里真的画到本输出的窗口回执；用归属判定避免
+            // 每帧每个窗口都 `outputs_for_element` 分配一个 Vec。
+            if !self.window_belongs_to(window, &name) {
                 continue;
             }
             window.take_presentation_feedback(

@@ -172,14 +172,11 @@ impl State {
         self.request_redraw();
         self.pointer_location = position;
         // 指针进入哪个输出，后续 tag/布局/新建窗口就落在哪个输出。
-        let under = self
-            .space
-            .output_under(position)
-            .next()
-            .map(|output| output.name());
-        if let Some(name) = under
-            && self.output.as_ref().map(|current| current.name()) != Some(name.clone())
+        let under = self.space.output_under(position).next().cloned();
+        if let Some(output) = under
+            && self.output.as_ref() != Some(&output)
         {
+            let name = output.name();
             self.focus_output(&name);
         }
         // 托盘菜单打开时只用指针更新悬停行，事件不下发（基线 `traypopup_motion`）。
