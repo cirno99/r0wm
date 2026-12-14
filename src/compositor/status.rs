@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::State;
 
 /// 读 stdin 的状态文本，喂给 bar 右侧。
@@ -17,9 +19,9 @@ pub fn init_status_reader(event_loop: &mut calloop::EventLoop<'static, State>) {
         .handle()
         .insert_source(receiver, |event, _, state| {
             if let calloop::channel::Event::Msg(line) = event
-                && state.status_text != line
+                && state.status_text.as_ref() != line.as_str()
             {
-                state.status_text = line;
+                state.status_text = Arc::from(line);
                 state.request_redraw();
             }
         })
@@ -57,9 +59,9 @@ pub fn init_status_command(event_loop: &mut calloop::EventLoop<'static, State>, 
         .handle()
         .insert_source(receiver, |event, _, state| {
             if let calloop::channel::Event::Msg(line) = event
-                && state.status_text != line
+                && state.status_text.as_ref() != line.as_str()
             {
-                state.status_text = line;
+                state.status_text = Arc::from(line);
                 state.request_redraw();
             }
         })

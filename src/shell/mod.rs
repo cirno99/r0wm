@@ -56,7 +56,6 @@ impl std::fmt::Display for WindowId {
 }
 
 /// 窗口所在层。
-/// 窗口所在层。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Layer {
     #[default]
@@ -359,8 +358,11 @@ impl Shell {
     }
 
     /// 焦点栈顺序（最近使用在前）；切换窗口的候选按它排列。
-    pub fn focus_order(&self) -> Vec<WindowId> {
-        self.focus.ids().collect()
+    ///
+    /// 返回迭代器而不是 `Vec`：bar 刷新与 runner 同步都在热路径上，只需要顺序
+    /// 遍历一遍，没必要每次分配一个容器。
+    pub fn focus_ids(&self) -> impl Iterator<Item = WindowId> + '_ {
+        self.focus.ids()
     }
 
     /// 当前焦点窗口；已经被移除的 id 会从栈里清掉。

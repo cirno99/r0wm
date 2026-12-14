@@ -1,4 +1,4 @@
-//! 虚拟键盘 keymap 的临时切换。
+//! 几何与命中测试：输出/窗口/layer 的坐标、叠层顺序与指针命中。
 
 use super::state::State;
 

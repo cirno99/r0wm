@@ -1,4 +1,4 @@
-//! 虚拟键盘 keymap 的临时切换。
+//! 合成器自绘叠层的交互：通知、命令提示与托盘快照。
 
 use super::state::State;
 
@@ -203,7 +203,7 @@ impl State {
     fn runner_sync(&mut self) {
         let mut windows = Vec::new();
         self.runner_windows.clear();
-        for id in self.shell.focus_order() {
+        for id in self.shell.focus_ids() {
             let Some(entry) = self.shell.find(id) else {
                 continue;
             };

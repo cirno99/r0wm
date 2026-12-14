@@ -45,9 +45,11 @@ pub struct BarView {
     pub occupied_tags: u32,
     /// 当前焦点窗口所属的 tag 位。
     pub focused_tags: u32,
-    pub layout: String,
+    /// 布局名是稳定字符串，不必每帧分配。
+    pub layout: &'static str,
     pub title: String,
-    pub status: String,
+    /// 状态行通常很长且变化不频繁，用 `Arc<str>` 让每帧快照只拷指针。
+    pub status: Arc<str>,
     /// 有通知时它接管中间区域（基线把通知画在标题框里）。
     pub notify: Option<NotifyView>,
     /// 命令提示打开时它接管中间区域，优先级高于通知。
@@ -175,6 +177,10 @@ pub struct Bar {
     view: Option<BarView>,
     /// 最近一次光栅化时解析出的状态行（点击命令从这里取）。
     status: Status,
+    /// `status` 对应的原始文本；相同就不重复解析状态行。
+    status_source: String,
+    /// 通知正文前缀测量缓存：`(文本, 可用物理宽度, 缩放位, 字节偏移)`。
+    fit_cache: Option<(String, i32, u64, usize)>,
     /// 每个状态片段在 bar 内的物理像素区间 `[x0, x1)`。
     status_ranges: Vec<(i32, i32)>,
     buffer: Option<MemoryRenderBuffer>,
@@ -251,6 +257,8 @@ impl Bar {
             fonts,
             view: None,
             status: Status::default(),
+            status_source: String::new(),
+            fit_cache: None,
             status_ranges: Vec::new(),
             buffer: None,
             pixmap: None,
@@ -319,6 +327,10 @@ impl Bar {
         self.runner_pill_padding = general.runner_pill_padding;
         self.runner_pill_round = general.runner_pill_round;
         self.view = None;
+        // 字体/行高变了，之前量出来的前缀与解析结果都作废。
+        self.status = Status::default();
+        self.status_source.clear();
+        self.fit_cache = None;
     }
 
     /// 占用工作区的逻辑高度；隐藏时为 0。
@@ -532,7 +544,12 @@ impl Bar {
         x += layout_w + pad * 2;
 
         // 右：状态文本。每段各自的前景/背景色，区间记录下来供点击命中。
-        let status = Status::parse(&view.status);
+        // 状态文本没变时直接复用上次的解析结果（bar 常因标题/tag 重建）。
+        let mut status = std::mem::take(&mut self.status);
+        if self.status_source.as_str() != view.status.as_ref() {
+            status = Status::parse(&view.status);
+            self.status_source = view.status.to_string();
+        }
         let mut status_ranges = std::mem::take(&mut self.status_ranges);
         status_ranges.clear();
         let tray_w = self.systray_width(&view.systray, scale);
@@ -1148,6 +1165,16 @@ impl Bar {
 
     /// 最多能放下 `width` 物理像素的字节前缀（只切在码点边界）。
     fn fit_prefix(&mut self, text: &str, width: i32) -> usize {
+        // 二分查找每次都要 shaping 一段前缀；通知进度条会让同一条正文反复重建，
+        // 文本与可用宽度都没变时直接复用上次结果。
+        let scale_bits = self.painter.scale().to_bits();
+        if let Some((cached, cached_width, cached_scale, bytes)) = &self.fit_cache
+            && *cached_width == width
+            && *cached_scale == scale_bits
+            && cached == text
+        {
+            return *bytes;
+        }
         let mut lo = 0usize;
         let mut hi = text.chars().count();
         while lo < hi {
@@ -1163,10 +1190,13 @@ impl Bar {
                 hi = mid - 1;
             }
         }
-        text.char_indices()
+        let bytes = text
+            .char_indices()
             .nth(lo)
             .map(|(index, _)| index)
-            .unwrap_or(text.len())
+            .unwrap_or(text.len());
+        self.fit_cache = Some((text.to_owned(), width, scale_bits, bytes));
+        bytes
     }
 
     /// 通知正文翻页时下一屏的起始字节偏移；已经到底就回到 0。
@@ -1270,7 +1300,7 @@ mod tests {
             visible_tags: 0b101,
             occupied_tags: 0b111,
             focused_tags: 0b001,
-            layout: "bsp".into(),
+            layout: "bsp",
             title: "foot — r0wm".into(),
             status: "12:34".into(),
             notify: None,

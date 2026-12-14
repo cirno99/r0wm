@@ -1,4 +1,4 @@
-//! 虚拟键盘 keymap 的临时切换。
+//! 输出管理：热插拔、工作区、bar 刷新与呈现回执。
 
 use super::state::State;
 
@@ -361,14 +361,12 @@ impl State {
         let layout = self
             .shell
             .layout_of(&name, self.shell.focused_tag(&name))
-            .name()
-            .to_string();
+            .name();
         // 标题始终画在 bar 正中间；每窗口标题条已经移除。
         // 多输出时取该输出上最近使用且可见的窗口。
         let title = self
             .shell
-            .focus_order()
-            .into_iter()
+            .focus_ids()
             .find_map(|id| {
                 let entry = self.shell.find(id)?;
                 (entry.output == name && shell::tag_visible(entry.tags, entry.sticky, visible))

@@ -84,6 +84,9 @@ impl State {
             Action::FocusOutput => self.focus_next_output(),
             Action::MoveOutput => self.move_window_to_next_output(),
         }
+        // 通知浏览/选择器、runner 等动作只改合成器自绘的视图，不经过 `arrange`；
+        // 键盘触发时没有别的路径会请求重绘，这里统一兜底（同一轮内会合并）。
+        self.request_redraw();
     }
 
     /// 开/关显示器。关闭时 udev 后端让 DRM 表面进入 DPMS off，

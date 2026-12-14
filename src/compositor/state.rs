@@ -126,7 +126,10 @@ pub struct State {
     /// 每个输出扣掉 bar / layer 独占区后的工作区（逻辑坐标）。
     pub work_areas: HashMap<String, Rect>,
     /// bar 右侧的状态文本（基线从 stdin 读，见 `init_status_reader`）。
-    pub status_text: String,
+    ///
+    /// 用 `Arc<str>` 是因为每帧组装 `BarView` 时都会拷贝一次；文本没变时
+    /// 只应拷贝指针，而不是整行字符串。
+    pub status_text: Arc<str>,
     /// `org.freedesktop.Notifications` 的控制句柄；没接管时为 `None`。
     pub notify: Option<NotifyHandle>,
     /// 通知服务推来的最新快照。
@@ -426,7 +429,7 @@ impl State {
             outputs: Vec::new(),
             bars: HashMap::new(),
             work_areas: HashMap::new(),
-            status_text: String::new(),
+            status_text: Arc::from(""),
             notify,
             notify_snapshot: Snapshot::default(),
             notify_view: None,

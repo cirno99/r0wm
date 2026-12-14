@@ -312,10 +312,10 @@ fn init_udev(event_loop: &mut EventLoop<'static, State>, state: &mut State) -> R
         .handle()
         .insert_source(udev_backend, |event, _, state: &mut State| match event {
             UdevEvent::Added { device_id, path } => {
-                if is_our_device(state, device_id) {
-                    if let Err(err) = open_device(state, &path) {
-                        tracing::warn!("重新打开 GPU 失败：{err:#}");
-                    }
+                if is_our_device(state, device_id)
+                    && let Err(err) = open_device(state, &path)
+                {
+                    tracing::warn!("重新打开 GPU 失败：{err:#}");
                 }
             }
             UdevEvent::Changed { device_id } => {
